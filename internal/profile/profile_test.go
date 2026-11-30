@@ -24,7 +24,7 @@ func validProfileInput() profileInput {
 
 func TestValidateProfileAcceptsValidInput(t *testing.T) {
 	input := validProfileInput()
-	input.DisplayName = " Alex "
+	input.DisplayName = "Alex"
 	input.Ranking = stringPointer(" 10.5 ")
 	got, err := validateProfile(input)
 	if err != nil {
@@ -208,6 +208,57 @@ func TestValidateProfileRejectsInvalidInstagramHandle(t *testing.T) {
 			input.InstagramHandle = &value
 			if _, err := validateProfile(input); err == nil {
 				t.Fatalf("validateProfile() accepted handle %q", handle)
+			}
+		})
+	}
+}
+
+func TestValidateProfileDisplayNameGrammar(t *testing.T) {
+	accepted := []string{"Alex", "A", "José", "O'Brien", "Anne-Marie", "Mary Jane"}
+	for _, name := range accepted {
+		t.Run("accept "+name, func(t *testing.T) {
+			input := validProfileInput()
+			input.DisplayName = name
+			if _, err := validateProfile(input); err != nil {
+				t.Fatalf("validateProfile() rejected %q: %v", name, err)
+			}
+		})
+	}
+	rejected := []string{"", " ", "Mary  Jane", " Mary", "Mary ", "Mary1", "A-", "-A", "🎾", "Mary\nJane", "Mary.Smith", "\u3164", "\u115F", "\uFFA0", "Alex\u3164"}
+	for _, name := range rejected {
+		t.Run("reject "+name, func(t *testing.T) {
+			input := validProfileInput()
+			input.DisplayName = name
+			if _, err := validateProfile(input); err == nil {
+				t.Fatalf("validateProfile() accepted %q", name)
+			}
+		})
+	}
+}
+
+func TestValidateProfileRejectsObfuscatedContact(t *testing.T) {
+	tests := []struct {
+		text string
+		want string
+	}{
+		{text: "Call 07700\u00A0900123", want: "bio: contact details are not allowed"},
+		{text: "Call ０７７００９００１２３", want: "bio: contact details are not allowed"},
+		{text: "Call 07\u200B700\u200B900123", want: "bio: contact details are not allowed"},
+		{text: "Mail alex at example dot com", want: "bio: contact details are not allowed"},
+		{text: "DM @player", want: "bio: contact details are not allowed"},
+		{text: "See instagram.com/player", want: "bio: contact details are not allowed"},
+		{text: "See example.com/player", want: "bio: links are not allowed; name the club instead"},
+	}
+	for _, test := range tests {
+		t.Run(test.text, func(t *testing.T) {
+			input := validProfileInput()
+			input.Bio = test.text
+			_, err := validateProfile(input)
+			if err == nil || err.Error() != test.want {
+				t.Fatalf("validateProfile() error = %v, want %q", err, test.want)
+			}
+			if strings.Contains(err.Error(), "example.com") || strings.Contains(err.Error(), "07700") {
+				t.Fatalf("error echoed contact detail: %v", err)
 			}
 		})
 	}

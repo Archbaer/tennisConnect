@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"tennisconnect/internal/httpapi"
@@ -39,7 +40,11 @@ type profileInput struct {
 }
 
 func validateProfile(input profileInput) (profileInput, error) {
-	input.DisplayName = strings.TrimSpace(input.DisplayName)
+	rawDisplayName := input.DisplayName
+	if !validDisplayName(rawDisplayName) {
+		return input, errors.New("invalid display name")
+	}
+	input.DisplayName = strings.TrimSpace(rawDisplayName)
 	input.Bio = strings.TrimSpace(input.Bio)
 	if input.Ranking != nil {
 		ranking := strings.TrimSpace(*input.Ranking)
@@ -50,10 +55,6 @@ func validateProfile(input profileInput) (profileInput, error) {
 		}
 	}
 
-	if utf8.RuneCountInString(input.DisplayName) < 1 || utf8.RuneCountInString(input.DisplayName) > 50 ||
-		strings.ContainsAny(input.DisplayName, "\x00\r\n") {
-		return input, errors.New("invalid display name")
-	}
 	if input.Gender != "woman" && input.Gender != "man" {
 		return input, errors.New("invalid gender")
 	}
@@ -68,8 +69,11 @@ func validateProfile(input profileInput) (profileInput, error) {
 	if utf8.RuneCountInString(input.Bio) > 200 || strings.ContainsRune(input.Bio, '\x00') {
 		return input, errors.New("invalid bio")
 	}
-	if textguard.ContainsContactDetails(input.DisplayName) || textguard.ContainsContactDetails(input.Bio) {
-		return input, errors.New("contact details are not allowed")
+	if reason, found := textguard.Check(input.DisplayName); found {
+		return input, errors.New("display name: " + contactMessage(reason))
+	}
+	if reason, found := textguard.Check(input.Bio); found {
+		return input, errors.New("bio: " + contactMessage(reason))
 	}
 	if input.GenderPreference != "women" && input.GenderPreference != "men" && input.GenderPreference != "all" {
 		return input, errors.New("invalid gender preference")
@@ -135,6 +139,55 @@ func ageFromBirthDate(birthDate, now time.Time) int {
 type Service struct {
 	DB         *sql.DB
 	AppBaseURL string
+}
+
+// validDisplayName enforces a first-name grammar: Unicode letters and marks,
+// an apostrophe or hyphen between letters, and at most one internal space.
+func validDisplayName(name string) bool {
+	runes := []rune(name)
+	if len(runes) < 1 || len(runes) > 50 {
+		return false
+	}
+	letters := 0
+	spaces := 0
+	separator := true
+	for _, r := range runes {
+		if r == '\u115F' || r == '\u1160' || r == '\u3164' || r == '\uFFA0' {
+			return false
+		}
+		switch {
+		case unicode.IsLetter(r):
+			letters++
+			separator = false
+		case unicode.IsMark(r):
+			if letters == 0 || separator {
+				return false
+			}
+		case r == '\'' || r == '\u2019' || r == '-':
+			if separator {
+				return false
+			}
+			separator = true
+		case r == ' ':
+			if separator || spaces == 1 {
+				return false
+			}
+			spaces++
+			separator = true
+		default:
+			return false
+		}
+	}
+	return letters > 0 && !separator
+}
+
+// contactMessage maps the detected reason to a generic client message. The
+// matched value is never included.
+func contactMessage(reason textguard.ContactReason) string {
+	if reason == textguard.ReasonURL || reason == textguard.ReasonDomain {
+		return "links are not allowed; name the club instead"
+	}
+	return "contact details are not allowed"
 }
 
 // validInstagramHandle enforces the stored form: 1-30 of a-z, 0-9, dot and
