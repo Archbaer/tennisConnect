@@ -94,7 +94,12 @@ func TestModerationPolicyRejects(t *testing.T) {
 			(*r.Faces)[0].Attributes.Obstruction.None = floatPointer(0.2)
 		}},
 		{name: "phone number text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("+44 7700 900123") }},
+		{name: "obfuscated phone text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("07700\u00A0900123") }},
+		{name: "full-width phone text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("０７７００９００１２３") }},
 		{name: "email text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("me@example.com") }},
+		{name: "at dot email text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("alex at example dot com") }},
+		{name: "handle text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("DM @player") }},
+		{name: "url text", change: func(r *sightengineResponse) { r.Text.Content = stringPointerValue("see example.com/player") }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
