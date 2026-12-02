@@ -60,8 +60,8 @@ func TestTokenFormsAcceptOpaqueOrigin(t *testing.T) {
 			request.Header.Set("Origin", "null")
 			response := httptest.NewRecorder()
 			test.handler(response, request)
-			if response.Code != http.StatusUnauthorized {
-				t.Fatalf("status = %d, want 401 after origin check", response.Code)
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403 for opaque origin", response.Code)
 			}
 		})
 	}
