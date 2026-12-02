@@ -17,3 +17,8 @@ web/playwright-report/
 web/e2e/.auth.json
 .claude/
 .archify/
+
+# Local Spec Kit workflow (not committed)
+.specify/
+.opencode/
+.ignore
