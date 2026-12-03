@@ -26,13 +26,14 @@ import (
 const (
 	// MaxPhotoBytes is the upload and object size cap.
 	MaxPhotoBytes     = 5 << 20
-	maxPhotoPixels    = 20_000_000
+	maxPhotoPixels    = 12_000_000
 	maxPhotoDimension = 1600
 )
 
 const (
 	uploadURLExpiry   = 5 * time.Minute
 	staleAfter        = time.Hour
+	processingStale   = 2 * time.Minute
 	uploadAttempts    = 3
 	moderationTimeout = 5 * time.Second
 )
@@ -85,6 +86,12 @@ func newPhotoObjectKey() (string, error) {
 		return "", errors.New("could not generate photo key")
 	}
 	return "photos/" + base64.RawURLEncoding.EncodeToString(raw[:]), nil
+}
+
+// sanitizedObjectKey is deterministic so a failed swap can be retried or
+// cleaned up without persisting a random key.
+func sanitizedObjectKey(photoID string) string {
+	return "photos/" + photoID + "/sanitized.jpg"
 }
 
 func validateImage(data []byte, declaredType string) (validatedImage, error) {
@@ -354,6 +361,7 @@ func (s *Service) Process(w http.ResponseWriter, r *http.Request, userID string)
 
 	data, getErr := s.Storage.Get(ctx, originalKey)
 	if getErr != nil && !errors.Is(getErr, ErrObjectMissing) && !errors.Is(getErr, ErrObjectTooLarge) {
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
@@ -368,47 +376,52 @@ func (s *Service) Process(w http.ResponseWriter, r *http.Request, userID string)
 		return
 	}
 
-	newKey, err := newPhotoObjectKey()
-	if err != nil {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return
-	}
+	newKey := sanitizedObjectKey(photoID)
 	if err := s.Storage.Put(ctx, newKey, sanitized); err != nil {
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
 	swapped, err := swapPhotoObjectKey(ctx, s.DB, photoID, userID, originalKey, newKey)
 	if err != nil {
 		s.deleteObjectBestEffort(ctx, newKey)
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
 	if !swapped {
 		s.deleteObjectBestEffort(ctx, newKey)
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusConflict, "photo already processed")
 		return
 	}
-	s.deleteObjectBestEffort(ctx, originalKey)
+	if originalKey != newKey {
+		s.deleteObjectBestEffort(ctx, originalKey)
+	}
 
 	moderationCtx, stopModeration := context.WithTimeout(ctx, moderationTimeout)
 	verdict, moderationErr := s.Moderator.Moderate(moderationCtx, sanitized)
 	stopModeration()
 	if moderationErr != nil {
 		// The sanitized object stays addressable so the owner can retry.
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "photo checks unavailable")
 		return
 	}
 	if verdict.Status == moderation.StatusPending {
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteJSON(w, http.StatusOK, photoProcessResponse{PhotoID: photoID, Status: moderation.StatusPending})
 		return
 	}
 	applied, applyErr := applyModeration(ctx, s.DB, photoID, userID, newKey, verdict)
 	if applyErr != nil {
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
 	if !applied {
 		s.deleteObjectBestEffort(ctx, newKey)
+		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusConflict, "photo already processed")
 		return
 	}
@@ -438,7 +451,7 @@ func applyModeration(ctx context.Context, db *sql.DB, photoID, ownerID, objectKe
 		reference = sql.NullString{String: verdict.Reference, Valid: true}
 	}
 	result, err := db.ExecContext(ctx, `
-		UPDATE photos SET moderation_status = $1, provider_reference = $2, updated_at = now()
+		UPDATE photos SET moderation_status = $1, provider_reference = $2, processing_at = NULL, updated_at = now()
 		WHERE id = $3 AND owner_id = $4 AND object_key = $5 AND moderation_status = 'pending'`,
 		string(verdict.Status), reference, photoID, ownerID, objectKey)
 	if err != nil {
@@ -597,6 +610,14 @@ func (s *Service) deleteObjectBestEffort(ctx context.Context, key string) {
 	}
 }
 
+func (s *Service) clearProcessing(ctx context.Context, photoID, ownerID string) {
+	if _, err := s.DB.ExecContext(ctx, `
+		UPDATE photos SET processing_at = NULL, updated_at = now()
+		WHERE id = $1 AND owner_id = $2 AND moderation_status = 'pending'`, photoID, ownerID); err != nil {
+		slog.Warn("photo processing reset failed", "event", "cleanup.failed", "operation", "reset_processing")
+	}
+}
+
 func (s *Service) deletePhotoRowBestEffort(ctx context.Context, photoID, ownerID, objectKey string) {
 	if _, err := deletePhotoRowCAS(ctx, s.DB, photoID, ownerID, objectKey); err != nil {
 		slog.Warn("photo row cleanup failed", "event", "cleanup.failed", "operation", "delete_row")
@@ -657,10 +678,11 @@ func deleteRejectedPhotos(ctx context.Context, db *sql.DB, ownerID string) (int,
 func claimPendingPhoto(ctx context.Context, db *sql.DB, photoID, ownerID string) (string, error) {
 	var key string
 	err := db.QueryRowContext(ctx, `
-		UPDATE photos SET updated_at = now()
+		UPDATE photos SET processing_at = now(), updated_at = now()
 		WHERE id = $1 AND owner_id = $2 AND moderation_status = 'pending'
 			AND updated_at > now() - make_interval(secs => $3)
-		RETURNING object_key`, photoID, ownerID, staleAfter.Seconds()).Scan(&key)
+			AND (processing_at IS NULL OR processing_at < now() - make_interval(secs => $4))
+		RETURNING object_key`, photoID, ownerID, staleAfter.Seconds(), processingStale.Seconds()).Scan(&key)
 	if err == nil {
 		return key, nil
 	}
