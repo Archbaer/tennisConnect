@@ -11,7 +11,9 @@ import (
 	"image"
 	"image/jpeg"
 	_ "image/png"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"time"
 
@@ -322,6 +324,84 @@ func (s *Service) UploadURL(w http.ResponseWriter, r *http.Request, userID strin
 		UploadURL:        uploadURL,
 		ExpiresInSeconds: int(uploadURLExpiry.Seconds()),
 	})
+}
+
+func (s *Service) Upload(w http.ResponseWriter, r *http.Request, userID string) {
+	httpapi.PreventCaching(w)
+	if !httpapi.OriginAllowed(r, s.AppBaseURL) {
+		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if s.Storage == nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "photo uploads unavailable")
+		return
+	}
+	if s.Moderator == nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "photo checks unavailable")
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || (mediaType != "image/jpeg" && mediaType != "image/png" && mediaType != "image/webp") {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid image")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxPhotoBytes+1))
+	if err != nil || len(data) == 0 || len(data) > MaxPhotoBytes {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid image")
+		return
+	}
+	validated, err := validateImage(data, mediaType)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid image")
+		return
+	}
+	record, err := s.insertPendingPhoto(ctx, userID)
+	if err != nil {
+		if errors.Is(err, errPhotoLimit) {
+			httpapi.WriteError(w, http.StatusConflict, "photo limit reached")
+			return
+		}
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	staged := sanitizedObjectKey(record.ID)
+	swapped, err := swapPhotoObjectKey(ctx, s.DB, record.ID, userID, record.ObjectKey, staged)
+	if err != nil || !swapped {
+		s.deletePhotoRowBestEffort(ctx, record.ID, userID, record.ObjectKey)
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	cleanup := func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		s.deleteObjectBestEffort(cleanupCtx, staged)
+		s.deletePhotoRowBestEffort(cleanupCtx, record.ID, userID, staged)
+	}
+	if err := s.Storage.Put(ctx, staged, validated.data); err != nil {
+		cleanup()
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	moderationCtx, stopModeration := context.WithTimeout(ctx, moderationTimeout)
+	verdict, moderationErr := s.Moderator.Moderate(moderationCtx, validated.data)
+	stopModeration()
+	if moderationErr != nil {
+		cleanup()
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "photo checks unavailable")
+		return
+	}
+	applied, applyErr := applyModeration(ctx, s.DB, record.ID, userID, staged, verdict)
+	if applyErr != nil || !applied {
+		cleanup()
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if verdict.Status == moderation.StatusRejected {
+		s.deleteObjectBestEffort(ctx, staged)
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, photoProcessResponse{PhotoID: record.ID, Status: verdict.Status})
 }
 
 func (s *Service) Process(w http.ResponseWriter, r *http.Request, userID string) {

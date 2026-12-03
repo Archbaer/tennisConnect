@@ -37,25 +37,30 @@ test('three photos replace the add control with the slot-limit helper', async ({
   await expect(page.locator('label[for="photo-upload-input"]')).toHaveCount(0);
 });
 
-test('an expired upload gets its own chip and copy', async ({ page }) => {
+test('a slot-limit response at upload time keeps the limit copy', async ({ page }) => {
   await mockSignedIn(page);
-  await showPhotos(page, [photo('11111111-1111-4111-8111-111111111111', 1, 'pending')]);
-  await page.route('**/api/v1/photos/*/process', (route) =>
-    route.fulfill({ status: 409, json: { error: 'photo cannot be processed' } })
+  await showPhotos(page, [
+    photo('11111111-1111-4111-8111-111111111111', 1, 'approved'),
+    photo('22222222-2222-4222-8222-222222222222', 2, 'approved')
+  ]);
+  await page.route('**/api/v1/photos', (route) =>
+    route.fulfill({ status: 409, json: { error: 'photo limit reached' } })
   );
   await page.goto('/profile/photos');
 
-  await expect(page.getByText('Not confirmed')).toBeVisible();
-  await page.getByRole('button', { name: 'Check again' }).click();
-  await expect(page.getByText('Expired', { exact: true })).toBeVisible();
-  await expect(page.getByText('That upload took too long, so we cleared it. Add the photo again.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'face.png',
+    mimeType: 'image/png',
+    buffer: png
+  });
+
+  await expect(page.getByText('You already have 3 photos.')).toBeVisible();
 });
 
 test('storage unavailable disables the add tile and offers retry', async ({ page }) => {
   await mockSignedIn(page);
   await showPhotos(page, []);
-  await page.route('**/api/v1/photos/upload-url', (route) =>
+  await page.route('**/api/v1/photos', (route) =>
     route.fulfill({ status: 503, json: { error: 'photo uploads unavailable' } })
   );
   await page.goto('/profile/photos');
@@ -74,17 +79,7 @@ test('storage unavailable disables the add tile and offers retry', async ({ page
 test('a failed check keeps the preview and offers a manual retry', async ({ page }) => {
   await mockSignedIn(page);
   await showPhotos(page, []);
-  await page.route('**/api/v1/photos/upload-url', (route) =>
-    route.fulfill({
-      status: 201,
-      json: {
-        photo_id: '11111111-1111-4111-8111-111111111111',
-        upload_url: 'http://127.0.0.1:4173/mock-upload'
-      }
-    })
-  );
-  await page.route('**/mock-upload', (route) => route.fulfill({ status: 200, body: '' }));
-  await page.route('**/api/v1/photos/*/process', (route) =>
+  await page.route('**/api/v1/photos', (route) =>
     route.fulfill({ status: 503, json: { error: 'photo checks unavailable' } })
   );
   await page.goto('/profile/photos');
@@ -125,7 +120,8 @@ test('an unsupported file type is rejected locally with the iPhone hint', async 
   await mockSignedIn(page);
   await showPhotos(page, []);
   let uploadRequests = 0;
-  await page.route('**/api/v1/photos/upload-url', (route) => {
+  await page.route('**/api/v1/photos', (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { photos: [] } });
     uploadRequests += 1;
     return route.fulfill({ status: 503, json: { error: 'unexpected upload' } });
   });

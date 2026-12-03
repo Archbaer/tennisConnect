@@ -57,7 +57,7 @@ func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *locati
 	mux.Handle("GET /api/v1/auth/session", http.HandlerFunc(authSvc.Session))
 	mux.Handle("GET /api/v1/profile", authSvc.RequireUser(profiles.Get))
 	mux.Handle("PUT /api/v1/profile", authSvc.RequireUser(profiles.Put))
-	mux.Handle("POST /api/v1/photos/upload-url", authSvc.RequireUser(photoSvc.UploadURL))
+	mux.Handle("POST /api/v1/photos", authSvc.RequireUser(photoSvc.Upload))
 	mux.Handle("POST /api/v1/photos/{id}/process", authSvc.RequireUser(photoSvc.Process))
 	mux.Handle("GET /api/v1/photos", authSvc.RequireUser(photoSvc.List))
 	mux.Handle("GET /api/v1/photos/{id}/url", authSvc.RequireUser(photoSvc.URL))

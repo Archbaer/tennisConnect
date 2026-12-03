@@ -165,51 +165,7 @@
     stage = 'Uploading…';
 
     try {
-      let slot: { photo_id: string; upload_url: string };
-      try {
-        slot = await apiJSON<{ photo_id: string; upload_url: string }>(
-          '/api/v1/photos/upload-url',
-          { method: 'POST' }
-        );
-      } catch (problem) {
-        if (problem instanceof ApiError && problem.status === 409) {
-          slotLimit = true;
-          resetUpload();
-          await refresh(false);
-          return;
-        }
-        if (problem instanceof ApiError && problem.status === 503) {
-          failure = 'storage_unavailable';
-          return;
-        }
-        throw problem;
-      }
-      await putWithProgress(slot.upload_url, file);
-      uploading = false;
-      processing = true;
-      stage = 'Checking…';
-      try {
-        await apiJSON(`/api/v1/photos/${slot.photo_id}/process`, { method: 'POST' });
-      } catch (problem) {
-        if (problem instanceof ApiError && problem.status === 409) {
-          failure = 'expired';
-          resetUpload();
-          await refresh(false);
-          return;
-        }
-        if (problem instanceof ApiError && problem.status === 503) {
-          // The preview and the file stay so the owner can retry by hand.
-          failure = 'check_failed';
-          return;
-        }
-        if (problem instanceof ApiError && problem.status === 400) {
-          failure = 'unreadable';
-          resetUpload();
-          await refresh(false);
-          return;
-        }
-        throw problem;
-      }
+      await postWithProgress(file);
       await refresh(false);
       resetUpload();
       showToast("Photo uploaded. It's being checked.");
@@ -218,10 +174,23 @@
         cancelled = false;
         return;
       }
-      failure = 'upload_failed';
-      if (problem instanceof ApiError && problem.status === 503) {
-        failure = uploading ? 'upload_failed' : 'check_failed';
+      if (problem instanceof ApiError && problem.status === 409) {
+        slotLimit = true;
+        resetUpload();
+        await refresh(false);
+        return;
       }
+      if (problem instanceof ApiError && problem.status === 400) {
+        failure = 'unreadable';
+        resetUpload();
+        await refresh(false);
+        return;
+      }
+      if (problem instanceof ApiError && problem.status === 503) {
+        failure = problem.message.includes('checks') ? 'check_failed' : 'storage_unavailable';
+        return;
+      }
+      failure = 'upload_failed';
     } finally {
       busy = false;
       uploading = false;
@@ -230,11 +199,11 @@
     }
   }
 
-  function putWithProgress(url: string, file: File): Promise<void> {
+  function postWithProgress(file: File): Promise<void> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       request = xhr;
-      xhr.open('PUT', url);
+      xhr.open('POST', '/api/v1/photos');
       xhr.setRequestHeader('Content-Type', file.type);
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable) return;
@@ -243,8 +212,18 @@
       };
       xhr.onload = () => {
         request = null;
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error('The upload didn’t finish. Check your connection and try again.'));
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+          return;
+        }
+        let message = 'Something went wrong.';
+        try {
+          const body = JSON.parse(xhr.responseText) as { error?: string };
+          message = body.error ?? message;
+        } catch {
+          // Keep the generic message for non-JSON failures.
+        }
+        reject(new ApiError(xhr.status, message));
       };
       xhr.onerror = () => {
         request = null;
