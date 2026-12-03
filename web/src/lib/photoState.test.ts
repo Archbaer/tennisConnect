@@ -56,7 +56,7 @@ describe('uploadFailureCopy', () => {
       'That photo is 12.4 MB. The limit is 5 MB. Choose a smaller one.'
     );
     expect(uploadFailureCopy('too_large', { megapixels: 34 }).message).toBe(
-      'That photo is 34 megapixels. The limit is 20. Choose a smaller version.'
+      'That photo is 34 megapixels. The limit is 12. Choose a smaller version.'
     );
     expect(uploadFailureCopy('too_large', { megapixels: 34 }).chip).toBe('Too large');
   });

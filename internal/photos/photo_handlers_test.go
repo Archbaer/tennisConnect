@@ -1375,3 +1375,84 @@ func TestProcessModerationTimeoutKeepsPending(t *testing.T) {
 		t.Fatal("timeout deleted the sanitized object")
 	}
 }
+
+func uploadBytesRequest(service *Service, userID, contentType string, data []byte) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/photos", bytes.NewReader(data))
+	request.Header.Set("Content-Type", contentType)
+	response := httptest.NewRecorder()
+	service.Upload(response, request, userID)
+	return response
+}
+
+func TestUploadStoresSanitizedPhotoAtDeterministicKey(t *testing.T) {
+	service, userID, fake := newPhotoTestService(t)
+
+	response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 40, 30))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var body photoProcessResponse
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	key := storedPhotoKey(t, body.PhotoID)
+	if key != sanitizedObjectKey(body.PhotoID) {
+		t.Fatalf("stored key = %q, want deterministic key", key)
+	}
+	fake.mu.Lock()
+	_, exists := fake.objects[key]
+	fake.mu.Unlock()
+	if !exists {
+		t.Fatalf("sanitized object %q missing", key)
+	}
+	if body.Status != moderation.StatusApproved {
+		t.Fatalf("status = %q, want approved", body.Status)
+	}
+}
+
+func TestUploadRejectsWrongTypeAndOversize(t *testing.T) {
+	service, userID, fake := newPhotoTestService(t)
+	for _, test := range []struct {
+		name        string
+		contentType string
+		data        []byte
+	}{
+		{name: "wrong type", contentType: "text/plain", data: []byte("hello")},
+		{name: "oversize", contentType: "image/jpeg", data: bytes.Repeat([]byte{0}, MaxPhotoBytes+1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := uploadBytesRequest(service, userID, test.contentType, test.data)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", response.Code)
+			}
+		})
+	}
+	if fake.objectCount() != 0 {
+		t.Fatalf("objects = %d, want 0", fake.objectCount())
+	}
+}
+
+func TestUploadSlotLimit(t *testing.T) {
+	service, userID, _ := newPhotoTestService(t)
+	for order := 1; order <= 3; order++ {
+		insertPhotoRow(t, userID, "photos/existing-"+string(rune('0'+order)), order, moderation.StatusApproved, 0)
+	}
+	response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 20, 20))
+	if response.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", response.Code)
+	}
+}
+
+func TestUploadRejectedByModerationDeletesObject(t *testing.T) {
+	service, userID, fake := newPhotoTestService(t)
+	service.Moderator = moderatorFunc(func(context.Context, []byte) (moderation.Verdict, error) {
+		return moderation.Verdict{Status: moderation.StatusRejected, Reference: "reject"}, nil
+	})
+	response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 20, 20))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", response.Code)
+	}
+	if fake.objectCount() != 0 {
+		t.Fatalf("objects = %d, want 0", fake.objectCount())
+	}
+}
