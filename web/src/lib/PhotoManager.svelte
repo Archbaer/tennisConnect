@@ -35,7 +35,7 @@
 
   const slots = [1, 2, 3];
   const maxBytes = 5 * 1024 * 1024;
-  const maxPixels = 20_000_000;
+  const maxPixels = 12_000_000;
 
   $: atSlotLimit = photos.length >= 3 || slotLimit;
 
@@ -306,7 +306,7 @@
     <p class="score mb-1"><span class="tennis-ball me-2" aria-hidden="true"></span>Up to 3 photos</p>
     <h2 id="photos-title">Photo check</h2>
     <p class="muted mb-0">
-      JPEG, PNG or WebP, up to 5 MB and 20 MP. One approved photo puts you in Discover.
+      JPEG, PNG or WebP, up to 5 MB and 12 MP. One approved photo puts you in Discover.
     </p>
   </div>
 
