@@ -94,6 +94,7 @@
       }
       lastStatuses = new Map(result.photos.map((photo) => [photo.photo_id, photo.status]));
       photos = result.photos;
+      if (photos.length < 3) slotLimit = false;
       const next: Record<string, string> = {};
       for (const photo of photos) {
         // Rejected objects are deleted by the server; never request their image.
@@ -143,9 +144,12 @@
   }
 
   async function uploadFile(file: File) {
+    if (busy) return;
+    busy = true;
     cancelled = false;
     const validation = await validate(file);
     if (validation.failure) {
+      busy = false;
       resetUpload();
       failure = validation.failure;
       failureDetail = validation.detail ?? {};
@@ -166,6 +170,8 @@
 
     try {
       await postWithProgress(file);
+      uploading = false;
+      processing = true;
       await refresh(false);
       resetUpload();
       showToast("Photo uploaded. It's being checked.");
@@ -187,7 +193,8 @@
         return;
       }
       if (problem instanceof ApiError && problem.status === 503) {
-        failure = problem.message.includes('checks') ? 'check_failed' : 'storage_unavailable';
+        failure =
+          problem.message === 'photo checks unavailable' ? 'check_failed' : 'storage_unavailable';
         return;
       }
       failure = 'upload_failed';
