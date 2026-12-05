@@ -35,7 +35,7 @@
 
   const slots = [1, 2, 3];
   const maxBytes = 5 * 1024 * 1024;
-  const maxPixels = 20_000_000;
+  const maxPixels = 12_000_000;
 
   $: atSlotLimit = photos.length >= 3 || slotLimit;
 
@@ -94,6 +94,7 @@
       }
       lastStatuses = new Map(result.photos.map((photo) => [photo.photo_id, photo.status]));
       photos = result.photos;
+      if (photos.length < 3) slotLimit = false;
       const next: Record<string, string> = {};
       for (const photo of photos) {
         // Rejected objects are deleted by the server; never request their image.
@@ -143,9 +144,12 @@
   }
 
   async function uploadFile(file: File) {
+    if (busy) return;
+    busy = true;
     cancelled = false;
     const validation = await validate(file);
     if (validation.failure) {
+      busy = false;
       resetUpload();
       failure = validation.failure;
       failureDetail = validation.detail ?? {};
@@ -165,51 +169,9 @@
     stage = 'Uploading…';
 
     try {
-      let slot: { photo_id: string; upload_url: string };
-      try {
-        slot = await apiJSON<{ photo_id: string; upload_url: string }>(
-          '/api/v1/photos/upload-url',
-          { method: 'POST' }
-        );
-      } catch (problem) {
-        if (problem instanceof ApiError && problem.status === 409) {
-          slotLimit = true;
-          resetUpload();
-          await refresh(false);
-          return;
-        }
-        if (problem instanceof ApiError && problem.status === 503) {
-          failure = 'storage_unavailable';
-          return;
-        }
-        throw problem;
-      }
-      await putWithProgress(slot.upload_url, file);
+      await postWithProgress(file);
       uploading = false;
       processing = true;
-      stage = 'Checking…';
-      try {
-        await apiJSON(`/api/v1/photos/${slot.photo_id}/process`, { method: 'POST' });
-      } catch (problem) {
-        if (problem instanceof ApiError && problem.status === 409) {
-          failure = 'expired';
-          resetUpload();
-          await refresh(false);
-          return;
-        }
-        if (problem instanceof ApiError && problem.status === 503) {
-          // The preview and the file stay so the owner can retry by hand.
-          failure = 'check_failed';
-          return;
-        }
-        if (problem instanceof ApiError && problem.status === 400) {
-          failure = 'unreadable';
-          resetUpload();
-          await refresh(false);
-          return;
-        }
-        throw problem;
-      }
       await refresh(false);
       resetUpload();
       showToast("Photo uploaded. It's being checked.");
@@ -218,10 +180,24 @@
         cancelled = false;
         return;
       }
-      failure = 'upload_failed';
-      if (problem instanceof ApiError && problem.status === 503) {
-        failure = uploading ? 'upload_failed' : 'check_failed';
+      if (problem instanceof ApiError && problem.status === 409) {
+        slotLimit = true;
+        resetUpload();
+        await refresh(false);
+        return;
       }
+      if (problem instanceof ApiError && problem.status === 400) {
+        failure = 'unreadable';
+        resetUpload();
+        await refresh(false);
+        return;
+      }
+      if (problem instanceof ApiError && problem.status === 503) {
+        failure =
+          problem.message === 'photo checks unavailable' ? 'check_failed' : 'storage_unavailable';
+        return;
+      }
+      failure = 'upload_failed';
     } finally {
       busy = false;
       uploading = false;
@@ -230,11 +206,11 @@
     }
   }
 
-  function putWithProgress(url: string, file: File): Promise<void> {
+  function postWithProgress(file: File): Promise<void> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       request = xhr;
-      xhr.open('PUT', url);
+      xhr.open('POST', '/api/v1/photos');
       xhr.setRequestHeader('Content-Type', file.type);
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable) return;
@@ -243,8 +219,18 @@
       };
       xhr.onload = () => {
         request = null;
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error('The upload didn’t finish. Check your connection and try again.'));
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+          return;
+        }
+        let message = 'Something went wrong.';
+        try {
+          const body = JSON.parse(xhr.responseText) as { error?: string };
+          message = body.error ?? message;
+        } catch {
+          // Keep the generic message for non-JSON failures.
+        }
+        reject(new ApiError(xhr.status, message));
       };
       xhr.onerror = () => {
         request = null;
@@ -306,7 +292,7 @@
     <p class="score mb-1"><span class="tennis-ball me-2" aria-hidden="true"></span>Up to 3 photos</p>
     <h2 id="photos-title">Photo check</h2>
     <p class="muted mb-0">
-      JPEG, PNG or WebP, up to 5 MB and 20 MP. One approved photo puts you in Discover.
+      JPEG, PNG or WebP, up to 5 MB and 12 MP. One approved photo puts you in Discover.
     </p>
   </div>
 

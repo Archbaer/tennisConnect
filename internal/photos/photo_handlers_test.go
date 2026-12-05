@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,18 +529,6 @@ func TestProcessConcurrentLoserKeepsWinner(t *testing.T) {
 	fake.objects[originalKey] = testutil.PhotoJPEG(t, 20, 20)
 	photoID := insertPhotoRow(t, userID, originalKey, 1, moderation.StatusPending, 0)
 
-	var barrierOpen sync.Once
-	barrier := make(chan struct{})
-	fake.getHook = func(call int) {
-		if call == 1 {
-			<-barrier
-			return
-		}
-		if call == 2 {
-			barrierOpen.Do(func() { close(barrier) })
-		}
-	}
-
 	var codes [2]int
 	var wait sync.WaitGroup
 	for i := 0; i < 2; i++ {
@@ -552,24 +539,24 @@ func TestProcessConcurrentLoserKeepsWinner(t *testing.T) {
 		}(i)
 	}
 	wait.Wait()
-	if codes[0] == codes[1] {
-		t.Fatalf("both process calls returned %d", codes[0])
-	}
-	winners := 0
+	okCount, conflictCount := 0, 0
 	for _, code := range codes {
-		if code == http.StatusOK {
-			winners++
+		switch code {
+		case http.StatusOK:
+			okCount++
+		case http.StatusConflict:
+			conflictCount++
 		}
 	}
-	if winners != 1 {
-		t.Fatalf("status codes = %v, want exactly one 200", codes)
+	if okCount != 1 || conflictCount != 1 {
+		t.Fatalf("status codes = %v, want one 200 and one 409", codes)
 	}
 	if count := countPhotos(t); count != 1 {
 		t.Fatalf("photo count = %d, want 1", count)
 	}
 	key := storedPhotoKey(t, photoID)
-	if key == originalKey {
-		t.Fatal("row still points at the original key")
+	if key != sanitizedObjectKey(photoID) {
+		t.Fatalf("stored key = %q, want deterministic key", key)
 	}
 	fake.mu.Lock()
 	_, exists := fake.objects[key]
@@ -1060,7 +1047,7 @@ func TestModerationCasStaleKey(t *testing.T) {
 	}
 }
 
-func TestModerationForcedRaceKeepsWinnerVerdict(t *testing.T) {
+func TestProcessRejectsConcurrentCallWhileProcessing(t *testing.T) {
 	service, userID, fake := newPhotoTestService(t)
 	const originalKey = "photos/race-moderation"
 	fake.objects[originalKey] = testutil.PhotoJPEG(t, 20, 20)
@@ -1068,31 +1055,25 @@ func TestModerationForcedRaceKeepsWinnerVerdict(t *testing.T) {
 
 	firstInModeration := make(chan struct{})
 	releaseFirst := make(chan struct{})
-	var calls int32
-	service.Moderator = moderatorFunc(func(_ context.Context, _ []byte) (moderation.Verdict, error) {
-		if atomic.AddInt32(&calls, 1) == 1 {
-			close(firstInModeration)
-			<-releaseFirst
-			return moderation.Verdict{Status: moderation.StatusRejected, Reference: "loser"}, nil
-		}
-		return moderation.Verdict{Status: moderation.StatusApproved, Reference: "winner"}, nil
+	service.Moderator = moderatorFunc(func(context.Context, []byte) (moderation.Verdict, error) {
+		close(firstInModeration)
+		<-releaseFirst
+		return moderation.Verdict{Status: moderation.StatusRejected, Reference: "loser"}, nil
 	})
 
 	firstDone := make(chan int, 1)
 	go func() { firstDone <- processPhotoRequest(service, userID, photoID).Code }()
 	<-firstInModeration
 
-	secondDone := make(chan int, 1)
-	go func() { secondDone <- processPhotoRequest(service, userID, photoID).Code }()
-	secondCode := <-secondDone
+	secondCode := processPhotoRequest(service, userID, photoID).Code
 	close(releaseFirst)
 	firstCode := <-firstDone
 
-	if secondCode != http.StatusOK {
-		t.Fatalf("second process status = %d, want 200", secondCode)
+	if secondCode != http.StatusConflict {
+		t.Fatalf("second process status = %d, want 409 while processing", secondCode)
 	}
-	if firstCode != http.StatusConflict {
-		t.Fatalf("first process status = %d, want 409", firstCode)
+	if firstCode != http.StatusOK {
+		t.Fatalf("first process status = %d, want 200", firstCode)
 	}
 	var status moderation.Status
 	var reference sql.NullString
@@ -1100,11 +1081,11 @@ func TestModerationForcedRaceKeepsWinnerVerdict(t *testing.T) {
 		Scan(&status, &reference); err != nil {
 		t.Fatal(err)
 	}
-	if status != moderation.StatusApproved || reference.String != "winner" {
-		t.Fatalf("row = %q %q, want approved/winner", status, reference.String)
+	if status != moderation.StatusRejected || reference.String != "loser" {
+		t.Fatalf("row = %q %q, want rejected/loser", status, reference.String)
 	}
-	if fake.objectCount() != 1 {
-		t.Fatalf("stored object count = %d, want 1", fake.objectCount())
+	if fake.objectCount() != 0 {
+		t.Fatalf("stored object count = %d, want 0 after rejection", fake.objectCount())
 	}
 }
 
@@ -1392,5 +1373,86 @@ func TestProcessModerationTimeoutKeepsPending(t *testing.T) {
 	storedKey := storedPhotoKey(t, photoID)
 	if _, ok := fake.objects[storedKey]; !ok {
 		t.Fatal("timeout deleted the sanitized object")
+	}
+}
+
+func uploadBytesRequest(service *Service, userID, contentType string, data []byte) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/photos", bytes.NewReader(data))
+	request.Header.Set("Content-Type", contentType)
+	response := httptest.NewRecorder()
+	service.Upload(response, request, userID)
+	return response
+}
+
+func TestUploadStoresSanitizedPhotoAtDeterministicKey(t *testing.T) {
+	service, userID, fake := newPhotoTestService(t)
+
+	response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 40, 30))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var body photoProcessResponse
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	key := storedPhotoKey(t, body.PhotoID)
+	if key != sanitizedObjectKey(body.PhotoID) {
+		t.Fatalf("stored key = %q, want deterministic key", key)
+	}
+	fake.mu.Lock()
+	_, exists := fake.objects[key]
+	fake.mu.Unlock()
+	if !exists {
+		t.Fatalf("sanitized object %q missing", key)
+	}
+	if body.Status != moderation.StatusApproved {
+		t.Fatalf("status = %q, want approved", body.Status)
+	}
+}
+
+func TestUploadRejectsWrongTypeAndOversize(t *testing.T) {
+	service, userID, fake := newPhotoTestService(t)
+	for _, test := range []struct {
+		name        string
+		contentType string
+		data        []byte
+	}{
+		{name: "wrong type", contentType: "text/plain", data: []byte("hello")},
+		{name: "oversize", contentType: "image/jpeg", data: bytes.Repeat([]byte{0}, MaxPhotoBytes+1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := uploadBytesRequest(service, userID, test.contentType, test.data)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", response.Code)
+			}
+		})
+	}
+	if fake.objectCount() != 0 {
+		t.Fatalf("objects = %d, want 0", fake.objectCount())
+	}
+}
+
+func TestUploadSlotLimit(t *testing.T) {
+	service, userID, _ := newPhotoTestService(t)
+	for order := 1; order <= 3; order++ {
+		insertPhotoRow(t, userID, "photos/existing-"+string(rune('0'+order)), order, moderation.StatusApproved, 0)
+	}
+	response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 20, 20))
+	if response.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", response.Code)
+	}
+}
+
+func TestUploadRejectedByModerationDeletesObject(t *testing.T) {
+	service, userID, fake := newPhotoTestService(t)
+	service.Moderator = moderatorFunc(func(context.Context, []byte) (moderation.Verdict, error) {
+		return moderation.Verdict{Status: moderation.StatusRejected, Reference: "reject"}, nil
+	})
+	response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 20, 20))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", response.Code)
+	}
+	if fake.objectCount() != 0 {
+		t.Fatalf("objects = %d, want 0", fake.objectCount())
 	}
 }

@@ -73,7 +73,7 @@ export function uploadFailureCopy(
       return {
         chip: 'Too large',
         message: detail.megapixels
-          ? `That photo is ${detail.megapixels.toFixed(0)} megapixels. The limit is 20. Choose a smaller version.`
+          ? `That photo is ${detail.megapixels.toFixed(0)} megapixels. The limit is 12. Choose a smaller version.`
           : `That photo is ${(detail.megabytes ?? 0).toFixed(1)} MB. The limit is 5 MB. Choose a smaller one.`,
         action: 'choose_another'
       };
