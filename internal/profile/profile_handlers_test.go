@@ -361,3 +361,59 @@ func TestProfileAgeIgnoresClientValueAndHandlesBounds(t *testing.T) {
 		t.Fatalf("underage age = %d, want 17", got.Age)
 	}
 }
+
+func TestPutProfileRejectsContactWithGenericError(t *testing.T) {
+	service, userID := newTestProfileService(t)
+	input := validProfileInput()
+	input.Bio = "Call 07700 900123"
+	response := putProfileRequest(service, userID, input)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", response.Code)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	if got := response.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("Referrer-Policy = %q, want no-referrer", got)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if len(body) != 1 || body["error"] != "bio: contact details are not allowed" {
+		t.Fatalf("body = %#v", body)
+	}
+	if strings.Contains(response.Body.String(), "07700") {
+		t.Fatalf("response echoed contact detail: %s", response.Body.String())
+	}
+}
+
+func TestPutProfileRejectsUpdateAtomically(t *testing.T) {
+	service, userID := newTestProfileService(t)
+	if response := putProfileRequest(service, userID, validProfileInput()); response.Code != http.StatusOK {
+		t.Fatalf("initial PUT status = %d", response.Code)
+	}
+
+	updated := validProfileInput()
+	updated.DisplayName = "Mary Jane"
+	updated.Bio = "Call 07700 900123"
+	updated.Availability = []availabilityInput{{Weekday: 7, Start: "08:00", End: "10:00"}}
+	if response := putProfileRequest(service, userID, updated); response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid PUT status = %d, want 400", response.Code)
+	}
+
+	var displayName, bio string
+	if err := testutil.DB.QueryRow("SELECT display_name, bio FROM profiles WHERE user_id = $1", userID).Scan(&displayName, &bio); err != nil {
+		t.Fatal(err)
+	}
+	if displayName != "Alex" || bio != "Tuesday evening rallies." {
+		t.Fatalf("profile changed: %q / %q", displayName, bio)
+	}
+	var slots int
+	if err := testutil.DB.QueryRow("SELECT count(*) FROM availability WHERE profile_id = $1", userID).Scan(&slots); err != nil {
+		t.Fatal(err)
+	}
+	if slots != 1 {
+		t.Fatalf("availability rows = %d, want 1", slots)
+	}
+}

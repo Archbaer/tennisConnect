@@ -39,12 +39,13 @@ func OriginAllowed(r *http.Request, expected string) bool {
 	return origin == "" || strings.EqualFold(origin, expected)
 }
 
-// OriginAllowedForm also accepts the opaque origin browsers send when a form
-// page sets Referrer-Policy: no-referrer. Callers must require a single-use
-// token; do not use this for JSON APIs.
+// OriginAllowedForm accepts a missing Origin for non-browser clients, or the
+// exact app origin. It deliberately rejects the opaque "null" origin: a
+// sandboxed page can drive a cross-site form POST, and a magic-link token in
+// that POST would sign the victim into the attacker's account.
 func OriginAllowedForm(r *http.Request, expected string) bool {
 	origin := r.Header.Get("Origin")
-	return origin == "" || origin == "null" || strings.EqualFold(origin, expected)
+	return origin == "" || strings.EqualFold(origin, expected)
 }
 
 func PreventCaching(w http.ResponseWriter) {
