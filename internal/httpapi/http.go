@@ -10,11 +10,18 @@ import (
 
 // DecodeJSON accepts only a single strict JSON object with the exact media type.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
+	return DecodeJSONLimit(w, r, destination, 4096)
+}
+
+// DecodeJSONLimit is DecodeJSON with an explicit body cap for the rare
+// endpoint whose valid payload exceeds the shared 4096-byte default
+// (a 2000-rune appeal is up to ~6 bytes per rune as JSON escapes).
+func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, destination any, maxBytes int64) bool {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {
