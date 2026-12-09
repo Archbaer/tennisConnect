@@ -129,14 +129,28 @@ func (a *Service) Recover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE users SET deleted_at = NULL, last_active_at = now()
-		WHERE id = $1 AND deleted_at IS NOT NULL`, userID); err != nil {
+	// Consume the recovery session atomically inside the transaction:
+	// loadRecovery ran outside it, so a concurrent replay can also pass
+	// loadRecovery. Exactly one transaction deletes the row; the loser
+	// affects 0 rows and must not mint a session.
+	result, err := tx.ExecContext(ctx, "DELETE FROM recovery_sessions WHERE user_id = $1", userID)
+	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM recovery_sessions WHERE user_id = $1", userID); err != nil {
+	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+		httpapi.WriteError(w, http.StatusUnauthorized, "recovery link expired")
+		return
+	}
+	result, err = tx.ExecContext(ctx, `
+		UPDATE users SET deleted_at = NULL, last_active_at = now()
+		WHERE id = $1 AND deleted_at IS NOT NULL`, userID)
+	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+		httpapi.WriteError(w, http.StatusUnauthorized, "recovery link expired")
 		return
 	}
 	if err := insertSession(ctx, tx, userID, sessionHash, time.Now().Add(14*24*time.Hour)); err != nil {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"tennisconnect/internal/testutil"
@@ -134,5 +135,52 @@ func TestRecoveryRejectsExpiredAndCrossOriginWrites(t *testing.T) {
 	auth.Recover(crossOrigin, crossRequest)
 	if crossOrigin.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin recover = %d, want 403", crossOrigin.Code)
+	}
+}
+
+func TestRecoverConcurrentReplayMintsOneSession(t *testing.T) {
+	auth, emails := newTestAuth(t)
+	cookie, userID := recoveryCookieFor(t, auth, emails, "race@example.com")
+
+	codes := make(chan int, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/account/recovery", nil)
+			request.Header.Set("Origin", auth.AppBaseURL)
+			request.AddCookie(cookie)
+			response := httptest.NewRecorder()
+			auth.Recover(response, request)
+			codes <- response.Code
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(codes)
+
+	successes, unauthorized := 0, 0
+	for code := range codes {
+		switch code {
+		case http.StatusOK:
+			successes++
+		case http.StatusUnauthorized:
+			unauthorized++
+		default:
+			t.Fatalf("recover race code = %d, want only 200/401", code)
+		}
+	}
+	if successes != 1 || unauthorized != 1 {
+		t.Fatalf("recover race successes=%d unauthorized=%d, want 1/1", successes, unauthorized)
+	}
+	var sessions int
+	if err := testutil.DB.QueryRow("SELECT count(*) FROM sessions WHERE user_id = $1", userID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 1 {
+		t.Fatalf("sessions after race = %d, want 1", sessions)
 	}
 }
