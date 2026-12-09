@@ -191,6 +191,12 @@
             {card.player.display_name}, {card.player.age}
           </h2>
           <span class="chip level">{card.player.skill_level}</span>
+          {#if card.player.competitiveness}
+            <span class="chip level">{card.player.competitiveness === 'social' ? 'social rally' : 'competitive'}</span>
+          {/if}
+          {#if card.player.format}
+            <span class="chip level">{card.player.format}</span>
+          {/if}
         </div>
 
         <div class="week-strip" aria-hidden="true">

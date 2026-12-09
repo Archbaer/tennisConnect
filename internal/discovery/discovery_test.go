@@ -257,17 +257,19 @@ func (f *fakePresigner) recordedCalls() []presignCall {
 
 type card struct {
 	Player struct {
-		PlayerID      string      `json:"player_id"`
-		DisplayName   string      `json:"display_name"`
-		Age           int         `json:"age"`
-		Gender        string      `json:"gender"`
-		SkillLevel    string      `json:"skill_level"`
-		Bio           string      `json:"bio"`
-		PlaySummary   string      `json:"play_summary"`
-		PhotoURLs     []string    `json:"photo_urls"`
-		DistanceMiles int         `json:"distance_miles"`
-		Shared        []slotLabel `json:"shared_availability"`
-		Availability  []slotLabel `json:"availability"`
+		PlayerID        string      `json:"player_id"`
+		DisplayName     string      `json:"display_name"`
+		Age             int         `json:"age"`
+		Gender          string      `json:"gender"`
+		SkillLevel      string      `json:"skill_level"`
+		Bio             string      `json:"bio"`
+		PlaySummary     string      `json:"play_summary"`
+		PhotoURLs       []string    `json:"photo_urls"`
+		DistanceMiles   int         `json:"distance_miles"`
+		Shared          []slotLabel `json:"shared_availability"`
+		Availability    []slotLabel `json:"availability"`
+		Competitiveness string      `json:"competitiveness"`
+		Format          string      `json:"format"`
 	} `json:"player"`
 }
 
@@ -1567,5 +1569,26 @@ func TestDiscoveryCardLabelsSharedAvailability(t *testing.T) {
 	}
 	if body := response.Body.String(); strings.Contains(body, "19:00") || strings.Contains(body, "09:00") {
 		t.Fatalf("payload leaks exact slot times: %s", body)
+	}
+}
+
+func TestDiscoveryCardPlayStyleFields(t *testing.T) {
+	service, _ := newDiscoveryService(t)
+	viewerID := addViewer(t, defaultViewer("viewer"))
+
+	styled := defaultCandidate("styled")
+	styledID := addCandidate(t, styled)
+	mustExec(t, "UPDATE profiles SET competitiveness = 'competitive', format = 'singles' WHERE user_id = $1", styledID)
+	addCandidate(t, defaultCandidate("plain"))
+
+	_, page := fetchPage(t, service, viewerID, "")
+	styledCard := cardByName(t, page, "styled")
+	if styledCard.Player.Competitiveness != "competitive" || styledCard.Player.Format != "singles" {
+		t.Fatalf("styled card play style = %q/%q, want competitive/singles",
+			styledCard.Player.Competitiveness, styledCard.Player.Format)
+	}
+	plainCard := cardByName(t, page, "plain")
+	if plainCard.Player.Competitiveness != "" || plainCard.Player.Format != "" {
+		t.Fatalf("plain card play style = %q/%q, want empty", plainCard.Player.Competitiveness, plainCard.Player.Format)
 	}
 }

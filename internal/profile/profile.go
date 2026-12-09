@@ -35,6 +35,9 @@ type profileInput struct {
 	// InstagramHandle is optional and disclosed only inside a match. It is
 	// stored bare and lower case; a leading "@" is accepted and stripped.
 	InstagramHandle *string `json:"instagram_handle"`
+	// PlayStyle preferences are optional enums shown as discovery chips.
+	Competitiveness *string `json:"competitiveness"`
+	Format          *string `json:"format"`
 	// Age is server-computed from users.birth_date; a client value is ignored.
 	Age int `json:"age,omitempty"`
 }
@@ -83,6 +86,26 @@ func validateProfile(input profileInput) (profileInput, error) {
 	}
 	if input.SkillTolerance < 0 || input.SkillTolerance > 1 {
 		return input, errors.New("invalid skill tolerance")
+	}
+	if input.Competitiveness != nil {
+		value := strings.TrimSpace(*input.Competitiveness)
+		if value == "" {
+			input.Competitiveness = nil
+		} else if value != "social" && value != "competitive" {
+			return input, errors.New("invalid competitiveness")
+		} else {
+			input.Competitiveness = &value
+		}
+	}
+	if input.Format != nil {
+		value := strings.TrimSpace(*input.Format)
+		if value == "" {
+			input.Format = nil
+		} else if value != "singles" && value != "doubles" && value != "both" {
+			return input, errors.New("invalid format")
+		} else {
+			input.Format = &value
+		}
 	}
 	if input.InstagramHandle != nil {
 		handle := strings.ToLower(strings.TrimSpace(*input.InstagramHandle))
@@ -240,8 +263,9 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO profiles (
 			user_id, display_name, gender, skill_level, ranking, bio,
-			gender_preference, min_age, max_age, skill_tolerance, instagram_handle
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			gender_preference, min_age, max_age, skill_tolerance, instagram_handle,
+			competitiveness, format
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (user_id) DO UPDATE SET
 			display_name = EXCLUDED.display_name,
 			gender = EXCLUDED.gender,
@@ -253,8 +277,11 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 			max_age = EXCLUDED.max_age,
 			skill_tolerance = EXCLUDED.skill_tolerance,
 			instagram_handle = EXCLUDED.instagram_handle,
+			competitiveness = EXCLUDED.competitiveness,
+			format = EXCLUDED.format,
 			updated_at = now()`, userID, input.DisplayName, input.Gender, input.SkillLevel, input.Ranking, input.Bio,
-		input.GenderPreference, input.MinAge, input.MaxAge, input.SkillTolerance, input.InstagramHandle)
+		input.GenderPreference, input.MinAge, input.MaxAge, input.SkillTolerance, input.InstagramHandle,
+		input.Competitiveness, input.Format)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -295,12 +322,15 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 	var input profileInput
 	var ranking sql.NullString
 	var instagram sql.NullString
+	var competitiveness, format sql.NullString
 	err = tx.QueryRowContext(ctx, `
 		SELECT display_name, gender, skill_level, ranking, bio,
-			gender_preference, min_age, max_age, skill_tolerance, instagram_handle
+			gender_preference, min_age, max_age, skill_tolerance, instagram_handle,
+			competitiveness, format
 		FROM profiles WHERE user_id = $1`, userID).Scan(
 		&input.DisplayName, &input.Gender, &input.SkillLevel, &ranking, &input.Bio,
-		&input.GenderPreference, &input.MinAge, &input.MaxAge, &input.SkillTolerance, &instagram)
+		&input.GenderPreference, &input.MinAge, &input.MaxAge, &input.SkillTolerance, &instagram,
+		&competitiveness, &format)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpapi.WriteError(w, http.StatusNotFound, "profile not found")
 		return
@@ -314,6 +344,12 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 	}
 	if instagram.Valid {
 		input.InstagramHandle = &instagram.String
+	}
+	if competitiveness.Valid {
+		input.Competitiveness = &competitiveness.String
+	}
+	if format.Valid {
+		input.Format = &format.String
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT weekday, start_time, end_time FROM availability

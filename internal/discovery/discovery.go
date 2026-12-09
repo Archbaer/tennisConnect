@@ -103,7 +103,7 @@ scored AS (
 		END AS display_miles
 	FROM effective e
 )
-SELECT s.user_id, s.display_miles, p.display_name, p.gender, p.skill_level, p.bio, u.birth_date
+SELECT s.user_id, s.display_miles, p.display_name, p.gender, p.skill_level, p.bio, u.birth_date, p.competitiveness, p.format
 FROM scored s
 JOIN profiles p ON p.user_id = s.user_id
 JOIN users u ON u.id = s.user_id
@@ -196,6 +196,8 @@ type candidateRow struct {
 	skillLevel   string
 	bio          string
 	birthDate    time.Time
+	competitive  sql.NullString
+	format       sql.NullString
 }
 
 type photoRow struct {
@@ -218,6 +220,8 @@ type playerCard struct {
 	// SharedAvailability is the intersection with the viewer's slots.
 	SharedAvailability []slotLabel `json:"shared_availability"`
 	Availability       []slotLabel `json:"availability"`
+	Competitiveness    string      `json:"competitiveness,omitempty"`
+	Format             string      `json:"format,omitempty"`
 }
 
 // slotLabel is one coarse availability chip: a weekday (1=Mon..7=Sun)
@@ -432,6 +436,8 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 			DistanceMiles:      candidate.displayMiles,
 			SharedAvailability: shared,
 			Availability:       all,
+			Competitiveness:    candidate.competitive.String,
+			Format:             candidate.format.String,
 		}})
 	}
 	response := pageResponse{Cards: cards}
@@ -539,6 +545,8 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 			PhotoURLs:          urls,
 			DistanceMiles:      candidate.displayMiles,
 			SharedAvailability: shared,
+			Competitiveness:    candidate.competitive.String,
+			Format:             candidate.format.String,
 		},
 		Availability: availability,
 	}})
@@ -593,7 +601,8 @@ func scanCandidates(rows *sql.Rows) ([]candidateRow, error) {
 	for rows.Next() {
 		var candidate candidateRow
 		if err := rows.Scan(&candidate.userID, &candidate.displayMiles, &candidate.displayName,
-			&candidate.gender, &candidate.skillLevel, &candidate.bio, &candidate.birthDate); err != nil {
+			&candidate.gender, &candidate.skillLevel, &candidate.bio, &candidate.birthDate,
+			&candidate.competitive, &candidate.format); err != nil {
 			return nil, err
 		}
 		candidates = append(candidates, candidate)
