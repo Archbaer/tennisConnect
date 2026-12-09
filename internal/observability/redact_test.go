@@ -29,6 +29,9 @@ var bannedKeys = []string{
 	"birth", "bio", "details", "instagram", "url", "upload_url", "presigned",
 	"api_key", "apikey", "key", "signature", "latitude", "longitude", "lat",
 	"lng", "coordinates", "ip", "object_key", "photo_key", "s3_key",
+	"detail", "report_detail", "reason", "rejection_reason", "comment",
+	"message", "error_message", "summary", "text", "ocr_text",
+	"remote_addr", "client_ip",
 }
 
 func TestBannedKeysAreRedacted(t *testing.T) {
