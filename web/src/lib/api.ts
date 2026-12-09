@@ -62,6 +62,8 @@ export type Profile = {
   min_age: number;
   max_age: number;
   skill_tolerance: 0 | 1;
+  competitiveness?: string | null;
+  format?: string | null;
   availability: Availability[];
   instagram_handle?: string | null;
   age?: number;
@@ -86,6 +88,8 @@ export type DiscoveryCard = {
     distance_miles: number;
     shared_availability: SlotLabel[];
     availability: SlotLabel[];
+    competitiveness?: string;
+    format?: string;
   };
 };
 

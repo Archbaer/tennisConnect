@@ -27,6 +27,8 @@
     min_age: initial?.min_age ?? 18,
     max_age: initial?.max_age ?? 120,
     skill_tolerance: initial?.skill_tolerance ?? 1,
+    competitiveness: initial?.competitiveness ?? '',
+    format: initial?.format ?? '',
     availability: initial?.availability?.length ? initial.availability : defaults,
     instagram_handle: initial?.instagram_handle ?? ''
   };
@@ -70,6 +72,8 @@
         body: JSON.stringify({
           ...form,
           ranking: form.ranking || null,
+          competitiveness: form.competitiveness || null,
+          format: form.format || null,
           instagram_handle: form.instagram_handle || null,
           availability: form.availability.map((slot) => ({
             weekday: Number(slot.weekday),
@@ -172,6 +176,26 @@
         <option value={1}>Include the adjacent level</option>
       </select>
     </label>
+
+    <div class="grid two">
+      <label>
+        Play style (optional)
+        <select class="form-select" bind:value={form.competitiveness}>
+          <option value="">Not set</option>
+          <option value="social">Social rally</option>
+          <option value="competitive">Competitive</option>
+        </select>
+      </label>
+      <label>
+        Format (optional)
+        <select class="form-select" bind:value={form.format}>
+          <option value="">Not set</option>
+          <option value="singles">Singles</option>
+          <option value="doubles">Doubles</option>
+          <option value="both">Both</option>
+        </select>
+      </label>
+    </div>
   {/if}
 
   {#if showAvailability}

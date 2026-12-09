@@ -263,3 +263,39 @@ func TestValidateProfileRejectsObfuscatedContact(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateProfilePlayStyleEnums(t *testing.T) {
+	input := validProfileInput()
+	input.Competitiveness = stringPointer("competitive")
+	input.Format = stringPointer("doubles")
+	got, err := validateProfile(input)
+	if err != nil {
+		t.Fatalf("validateProfile() returned error: %v", err)
+	}
+	if got.Competitiveness == nil || *got.Competitiveness != "competitive" ||
+		got.Format == nil || *got.Format != "doubles" {
+		t.Fatalf("play style not preserved: %#v", got)
+	}
+
+	invalidCompetitive := validProfileInput()
+	invalidCompetitive.Competitiveness = stringPointer("pro")
+	if _, err := validateProfile(invalidCompetitive); err == nil {
+		t.Fatal("validateProfile() accepted invalid competitiveness")
+	}
+	invalidFormat := validProfileInput()
+	invalidFormat.Format = stringPointer("triples")
+	if _, err := validateProfile(invalidFormat); err == nil {
+		t.Fatal("validateProfile() accepted invalid format")
+	}
+
+	empty := validProfileInput()
+	empty.Competitiveness = stringPointer("  ")
+	empty.Format = stringPointer("")
+	got, err = validateProfile(empty)
+	if err != nil {
+		t.Fatalf("validateProfile() empty play style error: %v", err)
+	}
+	if got.Competitiveness != nil || got.Format != nil {
+		t.Fatalf("empty play style not cleared: %#v", got)
+	}
+}
