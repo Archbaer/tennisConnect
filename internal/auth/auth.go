@@ -255,6 +255,7 @@ func (a *Service) RequestLink(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	setLinkCookie(w, token, a.CookieSecure)
 	magicLink := a.AppBaseURL + "/auth/verify?token=" + url.QueryEscape(token)
 	if err := a.SendMagicLink(ctx, email, magicLink); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "sign-in email unavailable")

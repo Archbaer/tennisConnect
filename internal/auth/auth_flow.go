@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"log/slog"
@@ -104,6 +106,53 @@ func insertSession(ctx context.Context, tx *sql.Tx, userID string, hash [32]byte
 	return err
 }
 
+const linkCookieName = "tennisconnect_link"
+
+// linkBindingValue derives the browser-binding cookie for a magic-link
+// token. RequestLink sets it (HttpOnly) in the requesting browser;
+// VerifyLink and Register require it before consuming the token, so a
+// link forwarded to (or planted on) another browser cannot be redeemed
+// there — the classic magic-link login CSRF. The cookie is a hash of
+// the token, so it reveals nothing to anyone holding only one of them,
+// and a rejected attempt does not consume the token.
+func linkBindingValue(token string) string {
+	hash := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(hash[:])
+}
+
+func setLinkCookie(w http.ResponseWriter, token string, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     linkCookieName,
+		Value:    linkBindingValue(token),
+		Path:     "/",
+		Expires:  time.Now().Add(15 * time.Minute),
+		MaxAge:   15 * 60,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearLinkCookie(w http.ResponseWriter, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     linkCookieName,
+		Path:     "/",
+		Expires:  time.Unix(1, 0),
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func validLinkBinding(r *http.Request, token string) bool {
+	cookie, err := r.Cookie(linkCookieName)
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(linkBindingValue(token))) == 1
+}
+
 const sessionCookieName = "tennisconnect_session"
 
 // sessionCookieNameFor prefixes the cookie with __Host- whenever it is
@@ -167,6 +216,11 @@ func (a *Service) VerifyLink(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
 		return
 	}
+	if !validLinkBinding(r, token) {
+		logAuthFailure("invalid_or_expired_token")
+		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
+		return
+	}
 	sessionToken, sessionHash, err := newToken()
 	if err != nil {
 		httpapi.WriteError(w, http.StatusInternalServerError, "temporarily unavailable")
@@ -220,6 +274,7 @@ func (a *Service) VerifyLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setRecoveryCookie(w, recoveryToken, a.CookieSecure)
+		clearLinkCookie(w, a.CookieSecure)
 		if strings.Contains(r.Header.Get("Accept"), "text/html") {
 			http.Redirect(w, r, a.AppBaseURL+"/account/recovery", http.StatusSeeOther)
 			return
@@ -240,6 +295,7 @@ func (a *Service) VerifyLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, sessionToken, a.CookieSecure)
+	clearLinkCookie(w, a.CookieSecure)
 	logAuthSuccess(userID)
 	if strings.Contains(r.Header.Get("Accept"), "text/html") {
 		http.Redirect(w, r, a.AppBaseURL+"/discover", http.StatusSeeOther)
@@ -268,6 +324,11 @@ func (a *Service) Register(w http.ResponseWriter, r *http.Request) {
 	token := r.PostForm.Get("token")
 	birthDate, err := time.Parse("2006-01-02", r.PostForm.Get("birth_date"))
 	if !validAuthToken(token) {
+		logAuthFailure("invalid_or_expired_token")
+		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
+		return
+	}
+	if !validLinkBinding(r, token) {
 		logAuthFailure("invalid_or_expired_token")
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
 		return
@@ -339,6 +400,7 @@ func (a *Service) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, sessionToken, a.CookieSecure)
+	clearLinkCookie(w, a.CookieSecure)
 	logAuthSuccess(userID)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"message": "signed in"})
 }

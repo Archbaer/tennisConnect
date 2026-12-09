@@ -41,20 +41,35 @@ func insertTestUser(t *testing.T, auth *Service, email string) string {
 }
 
 func authFormRequest(handler http.HandlerFunc, path string, values url.Values) *httptest.ResponseRecorder {
+	return authFormRequestCookies(handler, path, values)
+}
+
+func authFormRequestCookies(handler http.HandlerFunc, path string, values url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.RemoteAddr = "192.0.2.10:1234"
+	for _, cookie := range cookies {
+		request.AddCookie(cookie)
+	}
 	response := httptest.NewRecorder()
 	handler(response, request)
 	return response
 }
 
+// linkBindingCookie simulates the same-browser flow: RequestLink sets
+// this cookie in the browser that requested the token, and the verify
+// helpers present it. Tests for the unbound case call authFormRequest
+// directly without it.
+func linkBindingCookie(token string) *http.Cookie {
+	return &http.Cookie{Name: linkCookieName, Value: linkBindingValue(token)}
+}
+
 func verifyTokenRequest(auth *Service, token string) *httptest.ResponseRecorder {
-	return authFormRequest(auth.VerifyLink, "/api/v1/auth/verify", url.Values{"token": {token}})
+	return authFormRequestCookies(auth.VerifyLink, "/api/v1/auth/verify", url.Values{"token": {token}}, linkBindingCookie(token))
 }
 
 func registerRequest(auth *Service, token, birthDate string) *httptest.ResponseRecorder {
-	return authFormRequest(auth.Register, "/api/v1/auth/register", url.Values{"token": {token}, "birth_date": {birthDate}})
+	return authFormRequestCookies(auth.Register, "/api/v1/auth/register", url.Values{"token": {token}, "birth_date": {birthDate}}, linkBindingCookie(token))
 }
 
 func countAuthRows(t *testing.T, table string) int {
@@ -348,6 +363,7 @@ func TestVerifyLinkRedirectsBrowserForm(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/verify", strings.NewReader(url.Values{"token": {token}}.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept", "text/html,application/xhtml+xml")
+	request.AddCookie(linkBindingCookie(token))
 	request.RemoteAddr = "192.0.2.10:1234"
 	response := httptest.NewRecorder()
 	auth.VerifyLink(response, request)
@@ -380,5 +396,31 @@ func TestVerifyRejectsUnknownToken(t *testing.T) {
 	response := verifyTokenRequest(auth, strings.Repeat("a", 43))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", response.Code)
+	}
+}
+
+func TestVerifyLinkRejectsUnboundBrowser(t *testing.T) {
+	auth, emails := newTestAuth(t)
+	insertTestUser(t, auth, "player@example.com")
+	token := requestMagicToken(t, auth, emails, "player@example.com")
+
+	unbound := authFormRequest(auth.VerifyLink, "/api/v1/auth/verify", url.Values{"token": {token}})
+	if unbound.Code != http.StatusUnauthorized {
+		t.Fatalf("unbound verify status = %d, want 401", unbound.Code)
+	}
+	if got := countAuthRows(t, "login_tokens"); got != 1 {
+		t.Fatalf("unbound verify consumed the token; rows = %d", got)
+	}
+
+	if bound := verifyTokenRequest(auth, token); bound.Code != http.StatusOK {
+		t.Fatalf("bound verify after rejection status = %d, want 200", bound.Code)
+	}
+
+	// Registration is bound the same way.
+	newToken := requestMagicToken(t, auth, emails, "new@example.com")
+	unboundRegister := authFormRequest(auth.Register, "/api/v1/auth/register",
+		url.Values{"token": {newToken}, "birth_date": {"1990-01-01"}})
+	if unboundRegister.Code != http.StatusUnauthorized {
+		t.Fatalf("unbound register status = %d, want 401", unboundRegister.Code)
 	}
 }
