@@ -118,6 +118,9 @@
           <img
             src={detail.player.photo_urls[0]}
             alt={`${detail.player.display_name}'s photo`}
+            decoding="async"
+            width={1600}
+            height={1200}
             onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
           />
         {/if}

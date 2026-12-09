@@ -171,6 +171,10 @@
           <img
             src={card.player.photo_urls[0]}
             alt={`${card.player.display_name}'s photo`}
+            loading="lazy"
+            decoding="async"
+            width={1600}
+            height={1200}
             onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
           />
         {/if}
