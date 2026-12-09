@@ -104,9 +104,24 @@ func insertSession(ctx context.Context, tx *sql.Tx, userID string, hash [32]byte
 	return err
 }
 
+const sessionCookieName = "tennisconnect_session"
+
+// sessionCookieNameFor prefixes the cookie with __Host- whenever it is
+// Secure: browsers then reject same-name cookies planted from sibling
+// subdomains, which would otherwise shadow this one (r.Cookie returns
+// the first match). __Host- requires Secure + Path=/ + no Domain, all
+// of which setSessionCookie already satisfies; plain HTTP (local dev)
+// cannot use the prefix, so the bare name is kept there.
+func sessionCookieNameFor(secure bool) string {
+	if secure {
+		return "__Host-" + sessionCookieName
+	}
+	return sessionCookieName
+}
+
 func setSessionCookie(w http.ResponseWriter, token string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "tennisconnect_session",
+		Name:     sessionCookieNameFor(secure),
 		Value:    token,
 		Path:     "/",
 		Expires:  time.Now().Add(14 * 24 * time.Hour),
@@ -119,7 +134,7 @@ func setSessionCookie(w http.ResponseWriter, token string, secure bool) {
 
 func clearSessionCookie(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "tennisconnect_session",
+		Name:     sessionCookieNameFor(secure),
 		Path:     "/",
 		Expires:  time.Unix(1, 0),
 		MaxAge:   -1,
@@ -334,7 +349,7 @@ func (a *Service) SignOut(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	cookie, err := r.Cookie("tennisconnect_session")
+	cookie, err := r.Cookie(sessionCookieNameFor(a.CookieSecure))
 	if err == nil && validAuthToken(cookie.Value) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -351,7 +366,7 @@ func (a *Service) SignOut(w http.ResponseWriter, r *http.Request) {
 
 func (a *Service) authenticatedAccount(w http.ResponseWriter, r *http.Request) (string, bool, bool) {
 	httpapi.PreventCaching(w)
-	cookie, err := r.Cookie("tennisconnect_session")
+	cookie, err := r.Cookie(sessionCookieNameFor(a.CookieSecure))
 	if err != nil || !validAuthToken(cookie.Value) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return "", false, false
