@@ -22,7 +22,6 @@ import (
 type fakePhotoStorage struct {
 	mu                 sync.Mutex
 	objects            map[string][]byte
-	presignExpiries    []time.Duration
 	deletedKeys        []string
 	getCalls           int
 	getHook            func(call int)
