@@ -41,17 +41,6 @@ func newS3(client *s3.Client, bucket string) *S3 {
 	return &S3{client: client, bucket: bucket}
 }
 
-func (s *S3) PresignPut(ctx context.Context, key string, expires time.Duration) (string, error) {
-	request, err := s3.NewPresignClient(s.client).PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
-	}, s3.WithPresignExpires(expires))
-	if err != nil {
-		return "", err
-	}
-	return request.URL, nil
-}
-
 func (s *S3) PresignGet(ctx context.Context, key string, expires time.Duration) (string, error) {
 	request, err := s3.NewPresignClient(s.client).PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),

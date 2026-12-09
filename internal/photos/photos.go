@@ -55,7 +55,6 @@ var (
 
 // Storage is the object store used for photo bytes.
 type Storage interface {
-	PresignPut(ctx context.Context, key string, expires time.Duration) (string, error)
 	PresignGet(ctx context.Context, key string, expires time.Duration) (string, error)
 	Get(ctx context.Context, key string) ([]byte, error)
 	Put(ctx context.Context, key string, data []byte) error
@@ -259,12 +258,6 @@ type Service struct {
 	Moderator  Moderator
 }
 
-type photoUploadResponse struct {
-	PhotoID          string `json:"photo_id"`
-	UploadURL        string `json:"upload_url"`
-	ExpiresInSeconds int    `json:"expires_in_seconds"`
-}
-
 type photoProcessResponse struct {
 	PhotoID string            `json:"photo_id"`
 	Status  moderation.Status `json:"status"`
@@ -289,41 +282,6 @@ func validPhotoID(id string) bool {
 		}
 	}
 	return true
-}
-
-func (s *Service) UploadURL(w http.ResponseWriter, r *http.Request, userID string) {
-	httpapi.PreventCaching(w)
-	if !httpapi.OriginAllowed(r, s.AppBaseURL) {
-		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	if s.Storage == nil {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "photo uploads unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-
-	record, err := s.insertPendingPhoto(ctx, userID)
-	if err != nil {
-		if errors.Is(err, errPhotoLimit) {
-			httpapi.WriteError(w, http.StatusConflict, "photo limit reached")
-			return
-		}
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return
-	}
-	uploadURL, err := s.Storage.PresignPut(ctx, record.ObjectKey, uploadURLExpiry)
-	if err != nil {
-		s.deletePhotoRowBestEffort(ctx, record.ID, userID, record.ObjectKey)
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return
-	}
-	httpapi.WriteJSON(w, http.StatusCreated, photoUploadResponse{
-		PhotoID:          record.ID,
-		UploadURL:        uploadURL,
-		ExpiresInSeconds: int(uploadURLExpiry.Seconds()),
-	})
 }
 
 func (s *Service) Upload(w http.ResponseWriter, r *http.Request, userID string) {
