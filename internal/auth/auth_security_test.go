@@ -141,6 +141,9 @@ func TestProductionSessionCookieIsSecure(t *testing.T) {
 	if !cookie.Secure {
 		t.Fatal("production session cookie lacks Secure attribute")
 	}
+	if cookie.Name != "__Host-"+sessionCookieName {
+		t.Fatalf("production session cookie name = %q, want __Host- prefix", cookie.Name)
+	}
 }
 
 func TestRequestLinkResponseDoesNotRevealAccountExistence(t *testing.T) {

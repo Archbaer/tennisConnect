@@ -82,7 +82,7 @@ func responseCookie(t *testing.T, response *httptest.ResponseRecorder, name stri
 func responseSessionCookie(t *testing.T, response *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, cookie := range response.Result().Cookies() {
-		if cookie.Name == "tennisconnect_session" {
+		if cookie.Name == sessionCookieName || cookie.Name == "__Host-"+sessionCookieName {
 			return cookie
 		}
 	}
