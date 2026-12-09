@@ -123,7 +123,7 @@ func (s *Service) SubmitAppeal(w http.ResponseWriter, r *http.Request, userID st
 	var input struct {
 		Body string `json:"body"`
 	}
-	if !httpapi.DecodeJSON(w, r, &input) {
+	if !httpapi.DecodeJSONLimit(w, r, &input, 16*1024) {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
