@@ -180,6 +180,10 @@
                     <img
                       src={photoUrls[photo.photo_id]}
                       alt={`Photo ${photo.display_order}`}
+                      loading="lazy"
+                      decoding="async"
+                      width={800}
+                      height={600}
                       onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
                     />
                   {/if}

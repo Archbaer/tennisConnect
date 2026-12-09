@@ -13,6 +13,8 @@
 
   let failed = $state(false);
 
+  const dimensions: Record<string, number> = { xs: 32, sm: 44, md: 56 };
+
   let initials = $derived(
     name
       .trim()
@@ -42,6 +44,10 @@
   <img
     class="avatar avatar-{size}"
     {src}
+    width={dimensions[size]}
+    height={dimensions[size]}
+    loading="lazy"
+    decoding="async"
     alt={decorative ? '' : `${name}'s photo`}
     aria-hidden={decorative ? 'true' : undefined}
     onerror={() => (failed = true)}

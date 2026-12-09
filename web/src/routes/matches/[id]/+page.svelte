@@ -108,6 +108,10 @@
             class="photo"
             src={url}
             alt={`${match.display_name}, photo ${index + 1}`}
+            loading="lazy"
+            decoding="async"
+            width={800}
+            height={600}
             onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
           />
         {/each}
