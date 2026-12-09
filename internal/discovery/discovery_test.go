@@ -1543,6 +1543,7 @@ func TestAvailabilityLabels(t *testing.T) {
 }
 
 func TestDiscoveryCardLabelsSharedAvailability(t *testing.T) {
+	testutil.ResetTables(t)
 	service, _ := newDiscoveryService(t)
 	viewer := defaultViewer("viewer")
 	viewerID := addViewer(t, viewer)
@@ -1573,6 +1574,7 @@ func TestDiscoveryCardLabelsSharedAvailability(t *testing.T) {
 }
 
 func TestDiscoveryCardPlayStyleFields(t *testing.T) {
+	testutil.ResetTables(t)
 	service, _ := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
