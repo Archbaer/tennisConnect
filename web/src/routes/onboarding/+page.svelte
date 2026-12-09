@@ -11,6 +11,7 @@
   let areaLabel = '';
   let step = 1;
   let ready = false;
+  let loading = true;
 
   onMount(async () => {
     try {
@@ -19,6 +20,7 @@
     } catch {
       profile = null;
     }
+    loading = false;
     try {
       photos = (await apiJSON<{ photos: Photo[] }>('/api/v1/photos')).photos;
     } catch {
@@ -71,13 +73,22 @@
   {#if step === 1}
     <div class="sheet-card stack">
       <h2><i class="bi bi-person me-2" aria-hidden="true"></i>Your profile</h2>
-      <ProfileForm
-        initial={profile}
-        submitLabel="Save and continue"
-        onSaved={() => {
-          step = 2;
-        }}
-      />
+      {#if loading}
+        <p role="status">Loading profile…</p>
+      {:else}
+        <ProfileForm
+          initial={profile}
+          submitLabel="Save and continue"
+          onSaved={async () => {
+            try {
+              profile = await apiJSON<Profile>('/api/v1/profile');
+            } catch {
+              // Keep the previous value; the saved form already succeeded.
+            }
+            step = 2;
+          }}
+        />
+      {/if}
     </div>
   {:else if step === 2}
     <PhotoManager {photos} onChange={refreshPhotos} />
