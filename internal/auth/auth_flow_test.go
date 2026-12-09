@@ -109,6 +109,12 @@ func TestConfirmLinkDoesNotConsumeToken(t *testing.T) {
 	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Fatal("confirmation page lacks restrictive CSP")
 	}
+	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatal("confirmation page can be framed (clickjacking)")
+	}
+	if response.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("confirmation page lacks X-Frame-Options")
+	}
 	if got := countAuthRows(t, "login_tokens"); got != 1 {
 		t.Fatalf("GET consumed login token; rows = %d", got)
 	}
