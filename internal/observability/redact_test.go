@@ -3,6 +3,7 @@ package observability
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -156,5 +157,22 @@ func TestMiddlewareNeverLogsQueryHeadersCookieOrBody(t *testing.T) {
 	}
 	if !strings.Contains(output, `"event":"http_request"`) {
 		t.Fatalf("request event missing: %s", output)
+	}
+}
+
+func TestAnyErrorValuesAreValueScanned(t *testing.T) {
+	logger, buffer := testLogger(t)
+	logger.Info("probe", slog.Any("error", errors.New("dial alex@example.com failed")))
+	if strings.Contains(buffer.String(), "alex@example.com") {
+		t.Fatalf("email in Any(error) leaked: %s", buffer.String())
+	}
+	if !strings.Contains(buffer.String(), redacted) {
+		t.Fatalf("sensitive Any(error) not redacted: %s", buffer.String())
+	}
+
+	logger, buffer = testLogger(t)
+	logger.Info("probe", slog.Any("error", errors.New("connection refused")))
+	if !strings.Contains(buffer.String(), "connection refused") {
+		t.Fatalf("innocent error was redacted: %s", buffer.String())
 	}
 }

@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -82,7 +83,20 @@ func redactAttr(_ []string, attr slog.Attr) slog.Attr {
 	if attr.Value.Kind() == slog.KindString && sensitiveValue(attr.Value.String()) {
 		return slog.String(attr.Key, redacted)
 	}
+	if attr.Value.Kind() == slog.KindAny && sensitiveAnyValue(attr.Value.Any()) {
+		return slog.String(attr.Key, redacted)
+	}
 	return attr
+}
+
+// sensitiveAnyValue scans non-string attribute values (errors, structs)
+// the way sensitiveValue scans strings: the JSON handler would otherwise
+// render their contents verbatim, bypassing value redaction.
+func sensitiveAnyValue(value any) bool {
+	if err, ok := value.(error); ok {
+		return sensitiveValue(err.Error())
+	}
+	return sensitiveValue(fmt.Sprint(value))
 }
 
 func sensitiveKey(key string) bool {
