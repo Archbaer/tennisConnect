@@ -257,15 +257,17 @@ func (f *fakePresigner) recordedCalls() []presignCall {
 
 type card struct {
 	Player struct {
-		PlayerID      string   `json:"player_id"`
-		DisplayName   string   `json:"display_name"`
-		Age           int      `json:"age"`
-		Gender        string   `json:"gender"`
-		SkillLevel    string   `json:"skill_level"`
-		Bio           string   `json:"bio"`
-		PlaySummary   string   `json:"play_summary"`
-		PhotoURLs     []string `json:"photo_urls"`
-		DistanceMiles int      `json:"distance_miles"`
+		PlayerID      string      `json:"player_id"`
+		DisplayName   string      `json:"display_name"`
+		Age           int         `json:"age"`
+		Gender        string      `json:"gender"`
+		SkillLevel    string      `json:"skill_level"`
+		Bio           string      `json:"bio"`
+		PlaySummary   string      `json:"play_summary"`
+		PhotoURLs     []string    `json:"photo_urls"`
+		DistanceMiles int         `json:"distance_miles"`
+		Shared        []slotLabel `json:"shared_availability"`
+		Availability  []slotLabel `json:"availability"`
 	} `json:"player"`
 }
 
@@ -1504,5 +1506,66 @@ func TestDiscoveryDetailHidesEveryInvisibleState(t *testing.T) {
 
 	if response, _ := fetchDetail(t, service, viewerID, visibleID, "?radius=10"); response.Code != http.StatusOK {
 		t.Fatalf("visible target returned %d", response.Code)
+	}
+}
+
+func TestAvailabilityLabels(t *testing.T) {
+	owner := []slot{
+		{weekday: 2, start: "19:00", end: "20:00"},
+		{weekday: 6, start: "09:00", end: "11:00"},
+		{weekday: 2, start: "18:00", end: "19:00"},
+	}
+	viewer := []slot{
+		{weekday: 2, start: "18:00", end: "21:00"},
+		{weekday: 4, start: "18:00", end: "21:00"},
+	}
+	shared, all := availabilityLabels(owner, viewer)
+	wantShared := []slotLabel{{Weekday: 2, Period: "evening"}}
+	wantAll := []slotLabel{{Weekday: 2, Period: "evening"}, {Weekday: 6, Period: "morning"}}
+	if len(shared) != len(wantShared) || (len(shared) > 0 && shared[0] != wantShared[0]) {
+		t.Fatalf("shared = %v, want %v", shared, wantShared)
+	}
+	if len(all) != len(wantAll) || (len(all) > 0 && (all[0] != wantAll[0] || all[1] != wantAll[1])) {
+		t.Fatalf("all = %v, want %v", all, wantAll)
+	}
+
+	// Intersection period comes from the overlap start, not the owner start:
+	// owner 16:00-19:00 overlaps viewer 18:00-20:00 in the evening.
+	shared, _ = availabilityLabels(
+		[]slot{{weekday: 3, start: "16:00", end: "19:00"}},
+		[]slot{{weekday: 3, start: "18:00", end: "20:00"}},
+	)
+	if len(shared) != 1 || shared[0] != (slotLabel{Weekday: 3, Period: "evening"}) {
+		t.Fatalf("intersection shared = %v, want Wed evening", shared)
+	}
+}
+
+func TestDiscoveryCardLabelsSharedAvailability(t *testing.T) {
+	service, _ := newDiscoveryService(t)
+	viewer := defaultViewer("viewer")
+	viewerID := addViewer(t, viewer)
+	candidate := defaultCandidate("candidate")
+	candidate.slots = []slotFixture{
+		{weekday: 2, start: "19:00", end: "20:00"},
+		{weekday: 6, start: "09:00", end: "11:00"},
+	}
+	addCandidate(t, candidate)
+
+	response, page := fetchPage(t, service, viewerID, "")
+	card := cardByName(t, page, "candidate")
+	if len(card.Player.Shared) != 1 || card.Player.Shared[0] != (slotLabel{Weekday: 2, Period: "evening"}) {
+		t.Fatalf("shared_availability = %v, want Tue evening only", card.Player.Shared)
+	}
+	wantAll := []slotLabel{{Weekday: 2, Period: "evening"}, {Weekday: 6, Period: "morning"}}
+	if len(card.Player.Availability) != len(wantAll) {
+		t.Fatalf("availability = %v, want %v", card.Player.Availability, wantAll)
+	}
+	for i, want := range wantAll {
+		if card.Player.Availability[i] != want {
+			t.Fatalf("availability[%d] = %v, want %v", i, card.Player.Availability[i], want)
+		}
+	}
+	if body := response.Body.String(); strings.Contains(body, "19:00") || strings.Contains(body, "09:00") {
+		t.Fatalf("payload leaks exact slot times: %s", body)
 	}
 }

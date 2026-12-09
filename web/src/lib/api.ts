@@ -84,11 +84,20 @@ export type DiscoveryCard = {
     play_summary: string;
     photo_urls: string[];
     distance_miles: number;
+    shared_availability: SlotLabel[];
+    availability: SlotLabel[];
   };
 };
 
+export type SlotLabel = {
+  weekday: number;
+  period: 'morning' | 'afternoon' | 'evening';
+};
+
 export type DiscoveryDetail = {
-  player: DiscoveryCard['player'] & {
+  player: Omit<DiscoveryCard['player'], 'availability'> & {
+    // Detail keeps the exact windows; the list payload's coarse
+    // availability labels are shadowed server-side on this endpoint.
     availability: Availability[];
   };
 };

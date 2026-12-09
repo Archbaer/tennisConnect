@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
-  import { ApiError, apiJSON, distanceLabel, type DiscoveryCard } from '#lib/api';
+  import { ApiError, apiJSON, distanceLabel, weekdayLabel, type DiscoveryCard } from '#lib/api';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import { noteMatchCreated } from '#lib/matchState';
   import { online } from '#lib/offline';
@@ -198,6 +198,23 @@
             <span class:active={card.player.play_summary.toLowerCase().includes(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'][index])}>{day}</span>
           {/each}
         </div>
+
+        {#if card.player.shared_availability?.length}
+          <p class="kicker mb-1">Free together</p>
+          <ul class="chips-row" aria-label="Times you are both free">
+            {#each card.player.shared_availability as slot}
+              <li class="chip chip-shared">✓ {weekdayLabel(slot.weekday)} {slot.period}</li>
+            {/each}
+          </ul>
+          {#if card.player.availability?.some((slot) => !card.player.shared_availability.some((shared) => shared.weekday === slot.weekday && shared.period === slot.period))}
+            <p class="kicker mb-1">Also free</p>
+            <ul class="chips-row" aria-label="Other times they are free">
+              {#each card.player.availability.filter((slot) => !card.player.shared_availability.some((shared) => shared.weekday === slot.weekday && shared.period === slot.period)) as slot}
+                <li class="chip">{weekdayLabel(slot.weekday)} {slot.period}</li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
 
         <dl class="meta">
           <div>

@@ -165,7 +165,7 @@ ORDER BY s.display_miles, s.user_id
 LIMIT $5`
 
 const availabilityQuery = `
-SELECT profile_id, weekday, to_char(start_time, 'HH24:MI')
+SELECT profile_id, weekday, to_char(start_time, 'HH24:MI'), to_char(end_time, 'HH24:MI')
 FROM availability
 WHERE profile_id = ANY($1::uuid[])
 ORDER BY profile_id, weekday, start_time, end_time`
@@ -213,6 +213,92 @@ type playerCard struct {
 	PlaySummary   string   `json:"play_summary"`
 	PhotoURLs     []string `json:"photo_urls"`
 	DistanceMiles int      `json:"distance_miles"`
+	// Availability labels are coarse (weekday + part of day) by design:
+	// exact slot times in list payloads would over-expose schedules.
+	// SharedAvailability is the intersection with the viewer's slots.
+	SharedAvailability []slotLabel `json:"shared_availability"`
+	Availability       []slotLabel `json:"availability"`
+}
+
+// slotLabel is one coarse availability chip: a weekday (1=Mon..7=Sun)
+// and a part of day ("morning" | "afternoon" | "evening").
+type slotLabel struct {
+	Weekday int    `json:"weekday"`
+	Period  string `json:"period"`
+}
+
+func periodLabel(period int) string {
+	switch period {
+	case 0:
+		return "morning"
+	case 1:
+		return "afternoon"
+	default:
+		return "evening"
+	}
+}
+
+// availabilityLabels derives coarse chips for a card owner against the
+// viewer. `all` dedupes owner slots by (weekday, part of slot start);
+// `shared` holds (weekday, part of intersection start) for every owner
+// slot overlapping a viewer slot. Both are sorted and non-nil.
+func availabilityLabels(owner, viewer []slot) (shared, all []slotLabel) {
+	shared = []slotLabel{}
+	all = []slotLabel{}
+	seenAll := make(map[slotLabel]struct{}, len(owner))
+	seenShared := make(map[slotLabel]struct{}, len(owner))
+	for _, item := range owner {
+		if item.start == "" {
+			continue
+		}
+		entry := slotLabel{Weekday: item.weekday, Period: periodLabel(partOfDay(item.start))}
+		if _, ok := seenAll[entry]; !ok {
+			seenAll[entry] = struct{}{}
+			all = append(all, entry)
+		}
+		for _, other := range viewer {
+			if other.weekday != item.weekday {
+				continue
+			}
+			start := item.start
+			if other.start > start {
+				start = other.start
+			}
+			end := item.end
+			if other.end != "" && other.end < end {
+				end = other.end
+			}
+			if start != "" && end != "" && start < end {
+				sharedEntry := slotLabel{Weekday: item.weekday, Period: periodLabel(partOfDay(start))}
+				if _, ok := seenShared[sharedEntry]; !ok {
+					seenShared[sharedEntry] = struct{}{}
+					shared = append(shared, sharedEntry)
+				}
+			}
+		}
+	}
+	labelLess := func(labels []slotLabel) func(i, j int) bool {
+		return func(i, j int) bool {
+			if labels[i].Weekday != labels[j].Weekday {
+				return labels[i].Weekday < labels[j].Weekday
+			}
+			return partOfDayLabelOrder(labels[i].Period) < partOfDayLabelOrder(labels[j].Period)
+		}
+	}
+	sort.Slice(shared, labelLess(shared))
+	sort.Slice(all, labelLess(all))
+	return shared, all
+}
+
+func partOfDayLabelOrder(period string) int {
+	switch period {
+	case "morning":
+		return 0
+	case "afternoon":
+		return 1
+	default:
+		return 2
+	}
 }
 
 type cardResponse struct {
@@ -298,6 +384,11 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	viewerAvailability, err := loadAvailability(ctx, tx, []string{userID})
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
 	photos, err := loadPhotos(ctx, tx, ids)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -328,16 +419,19 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		if photoURLs == nil {
 			photoURLs = []string{}
 		}
+		shared, all := availabilityLabels(availability[candidate.userID], viewerAvailability[userID])
 		cards = append(cards, cardResponse{Player: playerCard{
-			PlayerID:      candidate.userID,
-			DisplayName:   candidate.displayName,
-			Age:           ageAt(candidate.birthDate, time.Now().UTC()),
-			Gender:        candidate.gender,
-			SkillLevel:    candidate.skillLevel,
-			Bio:           candidate.bio,
-			PlaySummary:   playSummary(availability[candidate.userID]),
-			PhotoURLs:     photoURLs,
-			DistanceMiles: candidate.displayMiles,
+			PlayerID:           candidate.userID,
+			DisplayName:        candidate.displayName,
+			Age:                ageAt(candidate.birthDate, time.Now().UTC()),
+			Gender:             candidate.gender,
+			SkillLevel:         candidate.skillLevel,
+			Bio:                candidate.bio,
+			PlaySummary:        playSummary(availability[candidate.userID]),
+			PhotoURLs:          photoURLs,
+			DistanceMiles:      candidate.displayMiles,
+			SharedAvailability: shared,
+			Availability:       all,
 		}})
 	}
 	response := pageResponse{Cards: cards}
@@ -401,6 +495,11 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	viewerAvailability, err := loadAvailability(ctx, tx, []string{userID})
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
 	photos, err := loadPhotos(ctx, tx, []string{candidate.userID})
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -427,17 +526,19 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 	for index, item := range slots {
 		availability[index] = detailSlot{Weekday: item.weekday, Start: item.start, End: item.end}
 	}
+	shared, _ := availabilityLabels(slots, viewerAvailability[userID])
 	httpapi.WriteJSON(w, http.StatusOK, detailResponse{Player: detailCard{
 		playerCard: playerCard{
-			PlayerID:      candidate.userID,
-			DisplayName:   candidate.displayName,
-			Age:           ageAt(candidate.birthDate, time.Now().UTC()),
-			Gender:        candidate.gender,
-			SkillLevel:    candidate.skillLevel,
-			Bio:           candidate.bio,
-			PlaySummary:   playSummary(slots),
-			PhotoURLs:     urls,
-			DistanceMiles: candidate.displayMiles,
+			PlayerID:           candidate.userID,
+			DisplayName:        candidate.displayName,
+			Age:                ageAt(candidate.birthDate, time.Now().UTC()),
+			Gender:             candidate.gender,
+			SkillLevel:         candidate.skillLevel,
+			Bio:                candidate.bio,
+			PlaySummary:        playSummary(slots),
+			PhotoURLs:          urls,
+			DistanceMiles:      candidate.displayMiles,
+			SharedAvailability: shared,
 		},
 		Availability: availability,
 	}})
@@ -513,7 +614,7 @@ func loadAvailability(ctx context.Context, tx *sql.Tx, ids []string) (map[string
 	for rows.Next() {
 		var profileID string
 		var entry slot
-		if err := rows.Scan(&profileID, &entry.weekday, &entry.start); err != nil {
+		if err := rows.Scan(&profileID, &entry.weekday, &entry.start, &entry.end); err != nil {
 			return nil, err
 		}
 		availability[profileID] = append(availability[profileID], entry)

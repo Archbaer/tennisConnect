@@ -733,6 +733,22 @@ button:disabled,
   font-size: 0.9em;
 }
 
+.chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.chip-shared {
+  border-color: var(--court-deep);
+  background: var(--court-deep);
+  color: var(--on-court, #fff);
+  font-weight: 700;
+}
+
 .chip.alert,
 .chip.danger {
   border-color: var(--danger-line);
