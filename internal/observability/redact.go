@@ -72,7 +72,6 @@ var sensitiveKeyParts = []string{
 	"photokey",
 	"s3key",
 	"detail",
-	"reason",
 	"comment",
 	"message",
 	"summary",
