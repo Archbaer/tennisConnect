@@ -22,7 +22,6 @@ import (
 type fakePhotoStorage struct {
 	mu                 sync.Mutex
 	objects            map[string][]byte
-	presignedKeys      []string
 	presignExpiries    []time.Duration
 	deletedKeys        []string
 	getCalls           int
@@ -30,22 +29,10 @@ type fakePhotoStorage struct {
 	getError           error
 	putError           error
 	deleteError        error
-	presignError       error
 	presignGetError    error
 	blockGet           bool
 	presignedGetKeys   []string
 	presignGetExpiries []time.Duration
-}
-
-func (f *fakePhotoStorage) PresignPut(_ context.Context, key string, expires time.Duration) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.presignError != nil {
-		return "", f.presignError
-	}
-	f.presignedKeys = append(f.presignedKeys, key)
-	f.presignExpiries = append(f.presignExpiries, expires)
-	return "https://storage.example.test/" + key + "?X-Amz-Signature=signature-secret", nil
 }
 
 func (f *fakePhotoStorage) PresignGet(_ context.Context, key string, expires time.Duration) (string, error) {
@@ -126,20 +113,6 @@ func newPhotoTestService(t *testing.T) (*Service, string, *fakePhotoStorage) {
 	return service, userID, fake
 }
 
-func uploadPhotoRequest(service *Service, userID string) *httptest.ResponseRecorder {
-	return uploadPhotoRequestContext(context.Background(), service, userID, "")
-}
-
-func uploadPhotoRequestContext(ctx context.Context, service *Service, userID, origin string) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/photos/upload-url", nil).WithContext(ctx)
-	if origin != "" {
-		request.Header.Set("Origin", origin)
-	}
-	response := httptest.NewRecorder()
-	service.UploadURL(response, request, userID)
-	return response
-}
-
 func processPhotoRequest(service *Service, userID, photoID string) *httptest.ResponseRecorder {
 	return processPhotoRequestContext(context.Background(), service, userID, photoID, "")
 }
@@ -199,144 +172,6 @@ func storedPhotoKey(t *testing.T, photoID string) string {
 		t.Fatalf("read photo key: %v", err)
 	}
 	return key
-}
-
-type photoUploadBody struct {
-	PhotoID          string `json:"photo_id"`
-	UploadURL        string `json:"upload_url"`
-	ExpiresInSeconds int    `json:"expires_in_seconds"`
-}
-
-func TestUploadURLCreatesPendingPhotoForOwner(t *testing.T) {
-	service, userID, fake := newPhotoTestService(t)
-	response := uploadPhotoRequest(service, userID)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	var body photoUploadBody
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if body.PhotoID == "" || body.ExpiresInSeconds != 300 {
-		t.Fatalf("body = %#v", body)
-	}
-	if !strings.HasPrefix(body.UploadURL, "https://storage.example.test/photos/") {
-		t.Fatalf("upload_url = %q", body.UploadURL)
-	}
-	for _, forbidden := range []string{"object_key", "bucket"} {
-		if strings.Contains(response.Body.String(), forbidden) {
-			t.Fatalf("response leaks %q: %s", forbidden, response.Body.String())
-		}
-	}
-
-	var ownerID string
-	var order int
-	var status moderation.Status
-	if err := testutil.DB.QueryRow("SELECT owner_id, display_order, moderation_status FROM photos WHERE id = $1", body.PhotoID).
-		Scan(&ownerID, &order, &status); err != nil {
-		t.Fatalf("read photo row: %v", err)
-	}
-	if ownerID != userID || order != 1 || status != moderation.StatusPending {
-		t.Fatalf("row = owner %s order %d status %s", ownerID, order, status)
-	}
-	if got := storedPhotoKey(t, body.PhotoID); !strings.HasPrefix(got, "photos/") {
-		t.Fatalf("stored object key = %q", got)
-	}
-	if fake.objectCount() != 0 {
-		t.Fatalf("upload-url created stored objects: %d", fake.objectCount())
-	}
-}
-
-func TestUploadURLRejectsCrossOrigin(t *testing.T) {
-	service, userID, _ := newPhotoTestService(t)
-	response := uploadPhotoRequestContext(context.Background(), service, userID, "https://evil.example")
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", response.Code)
-	}
-	if count := countPhotos(t); count != 0 {
-		t.Fatalf("cross-origin upload created %d rows", count)
-	}
-}
-
-func TestUploadURLFillsOneToThreeThenConflicts(t *testing.T) {
-	service, userID, _ := newPhotoTestService(t)
-	for i := 1; i <= 3; i++ {
-		response := uploadPhotoRequest(service, userID)
-		if response.Code != http.StatusCreated {
-			t.Fatalf("upload %d status = %d, body = %s", i, response.Code, response.Body.String())
-		}
-	}
-	rows, err := testutil.DB.Query("SELECT display_order FROM photos ORDER BY display_order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var orders []int
-	for rows.Next() {
-		var order int
-		if err := rows.Scan(&order); err != nil {
-			t.Fatal(err)
-		}
-		orders = append(orders, order)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if len(orders) != 3 || orders[0] != 1 || orders[1] != 2 || orders[2] != 3 {
-		t.Fatalf("display orders = %v, want [1 2 3]", orders)
-	}
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusConflict {
-		t.Fatalf("fourth upload status = %d, want 409", response.Code)
-	}
-	if count := countPhotos(t); count != 3 {
-		t.Fatalf("photo count = %d, want 3", count)
-	}
-}
-
-func TestUploadURLPresignIsShortLivedAndScoped(t *testing.T) {
-	service, userID, fake := newPhotoTestService(t)
-	response := uploadPhotoRequest(service, userID)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status = %d", response.Code)
-	}
-	var body photoUploadBody
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if len(fake.presignedKeys) != 1 || fake.presignedKeys[0] != storedPhotoKey(t, body.PhotoID) {
-		t.Fatalf("presigned keys = %v", fake.presignedKeys)
-	}
-	if fake.presignExpiries[0] != uploadURLExpiry {
-		t.Fatalf("presign expiry = %v, want %v", fake.presignExpiries[0], uploadURLExpiry)
-	}
-	if !strings.Contains(body.UploadURL, storedPhotoKey(t, body.PhotoID)) {
-		t.Fatalf("upload URL is not scoped to the photo key: %q", body.UploadURL)
-	}
-}
-
-func TestConcurrentUploadURLsNeverExceedThree(t *testing.T) {
-	service, userID, _ := newPhotoTestService(t)
-	const clients = 8
-	codes := make([]int, clients)
-	var wait sync.WaitGroup
-	for i := 0; i < clients; i++ {
-		wait.Add(1)
-		go func(index int) {
-			defer wait.Done()
-			codes[index] = uploadPhotoRequest(service, userID).Code
-		}(i)
-	}
-	wait.Wait()
-	counts := make(map[int]int)
-	for _, code := range codes {
-		counts[code]++
-	}
-	if counts[http.StatusCreated] != 3 || counts[http.StatusConflict] != 5 {
-		t.Fatalf("status codes = %v, want 3x201 and 5x409", counts)
-	}
-	if count := countPhotos(t); count != 3 {
-		t.Fatalf("photo count = %d, want 3", count)
-	}
 }
 
 func TestProcessMovesSanitizedObjectToNewKey(t *testing.T) {
@@ -428,7 +263,7 @@ func TestProcessDeletesOversizedObjectAndRow(t *testing.T) {
 	if len(fake.deletedKeys) != 1 || fake.deletedKeys[0] != key {
 		t.Fatalf("deleted keys = %v, want %q", fake.deletedKeys, key)
 	}
-	response = uploadPhotoRequest(service, userID)
+	response = uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 40, 30))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("slot was not freed, upload status = %d", response.Code)
 	}
@@ -569,43 +404,6 @@ func TestProcessConcurrentLoserKeepsWinner(t *testing.T) {
 	}
 }
 
-func TestUploadURLReusesStaleSlot(t *testing.T) {
-	service, userID, fake := newPhotoTestService(t)
-	for i := 1; i <= 3; i++ {
-		key := "photos/stale-" + string(rune('0'+i))
-		fake.objects[key] = []byte("stale")
-		insertPhotoRow(t, userID, key, i, moderation.StatusPending, 2*time.Hour)
-	}
-	response := uploadPhotoRequest(service, userID)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	if count := countPhotos(t); count != 1 {
-		t.Fatalf("photo count = %d, want 1", count)
-	}
-	if len(fake.deletedKeys) != 3 {
-		t.Fatalf("stale objects deleted = %d, want 3", len(fake.deletedKeys))
-	}
-}
-
-func TestUploadURLKeepsFreshRows(t *testing.T) {
-	service, userID, fake := newPhotoTestService(t)
-	for i := 1; i <= 3; i++ {
-		key := "photos/fresh-" + string(rune('0'+i))
-		fake.objects[key] = []byte("fresh")
-		insertPhotoRow(t, userID, key, i, moderation.StatusPending, 0)
-	}
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409", response.Code)
-	}
-	if count := countPhotos(t); count != 3 {
-		t.Fatalf("photo count = %d, want 3", count)
-	}
-	if len(fake.deletedKeys) != 0 {
-		t.Fatalf("fresh rows deleted: %v", fake.deletedKeys)
-	}
-}
-
 func TestProcessClaimSurvivesStaleCleanup(t *testing.T) {
 	service, userID, fake := newPhotoTestService(t)
 	const key = "photos/claim"
@@ -663,7 +461,7 @@ func TestProcessClaimSurvivesStaleCleanup(t *testing.T) {
 func TestPhotoEndpointsFailClosedWithoutStorage(t *testing.T) {
 	service, userID, _ := newPhotoTestService(t)
 	service.Storage = nil
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusServiceUnavailable {
+	if response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 40, 30)); response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("upload status = %d, want 503", response.Code)
 	}
 	if response := processPhotoRequest(service, userID, "00000000-0000-4000-8000-000000000000"); response.Code != http.StatusServiceUnavailable {
@@ -708,27 +506,6 @@ func TestProcessStorageErrorsAreBoundedAndGeneric(t *testing.T) {
 	}
 }
 
-func TestUploadURLPresignFailureFreesSlot(t *testing.T) {
-	service, userID, fake := newPhotoTestService(t)
-	fake.presignError = errors.New("provider down signature=signature-secret")
-	response := uploadPhotoRequest(service, userID)
-	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503, body = %s", response.Code, response.Body.String())
-	}
-	if strings.Contains(response.Body.String(), "signature-secret") {
-		t.Fatalf("response leaks the provider error: %s", response.Body.String())
-	}
-	if count := countPhotos(t); count != 0 {
-		t.Fatalf("photo count = %d, want 0", count)
-	}
-	fake.mu.Lock()
-	fake.presignError = nil
-	fake.mu.Unlock()
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusCreated {
-		t.Fatalf("slot was not freed, upload status = %d", response.Code)
-	}
-}
-
 func TestProcessSanitizedPutFailureKeepsOriginal(t *testing.T) {
 	service, userID, fake := newPhotoTestService(t)
 	const originalKey = "photos/put-failure"
@@ -748,34 +525,6 @@ func TestProcessSanitizedPutFailureKeepsOriginal(t *testing.T) {
 	}
 	if count := countPhotos(t); count != 1 {
 		t.Fatalf("photo count = %d, want 1", count)
-	}
-}
-
-func TestUploadURLCleanupDeleteFailureIsGeneric(t *testing.T) {
-	service, userID, fake := newPhotoTestService(t)
-	for i := 1; i <= 3; i++ {
-		key := "photos/cleanup-" + string(rune('0'+i))
-		fake.objects[key] = []byte("stale")
-		insertPhotoRow(t, userID, key, i, moderation.StatusPending, 2*time.Hour)
-	}
-	fake.deleteError = errors.New("delete failed bucket=private-bucket key=photos/cleanup-1")
-
-	var logged bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logged)
-	defer log.SetOutput(previous)
-
-	response := uploadPhotoRequest(service, userID)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201, body = %s", response.Code, response.Body.String())
-	}
-	if count := countPhotos(t); count != 1 {
-		t.Fatalf("photo count = %d, want 1", count)
-	}
-	for _, leaked := range []string{"private-bucket", "photos/cleanup-1"} {
-		if strings.Contains(logged.String(), leaked) {
-			t.Fatalf("log leaks %q: %s", leaked, logged.String())
-		}
 	}
 }
 
@@ -1161,7 +910,7 @@ func TestProcessRejectsAndDeletesObject(t *testing.T) {
 	if eligible, err := photoApprovedForDiscovery(context.Background(), testutil.DB, userID); err != nil || eligible {
 		t.Fatalf("discovery eligible = %v, %v", eligible, err)
 	}
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusCreated {
+	if response := uploadBytesRequest(service, userID, "image/jpeg", testutil.PhotoJPEG(t, 40, 30)); response.Code != http.StatusCreated {
 		t.Fatalf("slot was not reusable, upload status = %d", response.Code)
 	}
 }
@@ -1189,61 +938,6 @@ func TestDiscoveryEligibilityRequiresApprovedPhoto(t *testing.T) {
 	insertPhotoRow(t, otherID, "photos/other-approved", 1, moderation.StatusApproved, 0)
 	if eligible, err := photoApprovedForDiscovery(ctx, testutil.DB, otherID); err != nil || !eligible {
 		t.Fatalf("other owner eligibility = %v, %v", eligible, err)
-	}
-}
-
-func TestUploadURLReclaimsRejectedSlot(t *testing.T) {
-	service, userID, _ := newPhotoTestService(t)
-	for order := 1; order <= 2; order++ {
-		insertPhotoRow(t, userID, "photos/approved-slot-"+string(rune('0'+order)), order, moderation.StatusApproved, 0)
-	}
-	insertPhotoRow(t, userID, "photos/rejected-slot", 3, moderation.StatusRejected, 0)
-
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusCreated {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	if count := countPhotos(t); count != 3 {
-		t.Fatalf("photo count = %d, want 3", count)
-	}
-	var rejected int
-	if err := testutil.DB.QueryRow("SELECT count(*) FROM photos WHERE moderation_status = 'rejected'").Scan(&rejected); err != nil {
-		t.Fatal(err)
-	}
-	if rejected != 0 {
-		t.Fatalf("rejected rows = %d, want 0", rejected)
-	}
-}
-
-func TestUploadURLReclaimsAllRejectedRows(t *testing.T) {
-	service, userID, _ := newPhotoTestService(t)
-	for order := 1; order <= 3; order++ {
-		insertPhotoRow(t, userID, "photos/rejected-all-"+string(rune('0'+order)), order, moderation.StatusRejected, 0)
-	}
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusCreated {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	if count := countPhotos(t); count != 1 {
-		t.Fatalf("photo count = %d, want 1", count)
-	}
-	var order int
-	if err := testutil.DB.QueryRow("SELECT display_order FROM photos").Scan(&order); err != nil {
-		t.Fatal(err)
-	}
-	if order != 1 {
-		t.Fatalf("display_order = %d, want 1", order)
-	}
-}
-
-func TestUploadURLKeepsApprovedRows(t *testing.T) {
-	service, userID, _ := newPhotoTestService(t)
-	for order := 1; order <= 3; order++ {
-		insertPhotoRow(t, userID, "photos/approved-keep-"+string(rune('0'+order)), order, moderation.StatusApproved, 0)
-	}
-	if response := uploadPhotoRequest(service, userID); response.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409", response.Code)
-	}
-	if count := countPhotos(t); count != 3 {
-		t.Fatalf("photo count = %d, want 3", count)
 	}
 }
 
