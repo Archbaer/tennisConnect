@@ -370,6 +370,10 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request, reviewerID stri
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
+		if err := blockEmailForUser(ctx, tx, targetID); err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = $1", targetID); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
@@ -574,10 +578,13 @@ func (s *Service) Uphold(w http.ResponseWriter, r *http.Request, reviewerID stri
 	defer tx.Rollback()
 	var targetID, category, status string
 	var watchlistedAt sql.NullTime
+	// Lock BOTH rows (#63): branching on watchlisted_at requires the users
+	// row lock, otherwise concurrent upholds of different reports against
+	// the same target both take strike-1.
 	err = tx.QueryRowContext(ctx, `
 		SELECT r.target_id, r.category, r.status, u.watchlisted_at
 		FROM reports r JOIN users u ON u.id = r.target_id
-		WHERE r.id = $1 FOR UPDATE OF r`, reportID).Scan(&targetID, &category, &status, &watchlistedAt)
+		WHERE r.id = $1 FOR UPDATE OF r, u`, reportID).Scan(&targetID, &category, &status, &watchlistedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpapi.WriteError(w, http.StatusNotFound, "report not found")
 		return
@@ -605,6 +612,10 @@ func (s *Service) Uphold(w http.ResponseWriter, r *http.Request, reviewerID stri
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
+		if err := blockEmailForUser(ctx, tx, targetID); err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = $1", targetID); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
@@ -619,10 +630,16 @@ func (s *Service) Uphold(w http.ResponseWriter, r *http.Request, reviewerID stri
 			return
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx,
+		result, err := tx.ExecContext(ctx,
 			"UPDATE users SET watchlisted_at = now() WHERE id = $1 AND watchlisted_at IS NULL",
-			targetID); err != nil {
+			targetID)
+		if err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+		if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+			// A concurrent uphold already struck this target; treat as reviewed.
+			httpapi.WriteError(w, http.StatusConflict, "report already reviewed")
 			return
 		}
 	}
@@ -671,4 +688,14 @@ func (s *Service) Notice(w http.ResponseWriter, r *http.Request, userID string) 
 		"watchlisted": watchlisted,
 		"strikes":     strikes,
 	})
+}
+
+// blockEmailForUser copies the user's lookup HMAC into the durable
+// blocklist so the address stays blocked after the user row is purged (#64).
+func blockEmailForUser(ctx context.Context, tx *sql.Tx, userID string) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO blocked_emails (email_lookup_hmac)
+		SELECT email_lookup_hmac FROM users WHERE id = $1
+		ON CONFLICT (email_lookup_hmac) DO NOTHING`, userID)
+	return err
 }

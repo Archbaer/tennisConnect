@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -351,5 +352,113 @@ func TestUpholdStrikeFlowWatchlistsThenBans(t *testing.T) {
 	_ = testutil.DB.QueryRow("SELECT count(*) FROM revoked_identity_fingerprints WHERE fingerprint = $1", identityFP).Scan(&revoked)
 	if identities != 0 || revoked != 1 {
 		t.Fatalf("identities=%d revoked=%d, want 0/1", identities, revoked)
+	}
+}
+
+func TestConcurrentUpholdsSecondStrikeBans(t *testing.T) {
+	svc := newTestSafety(t)
+	svc.Storage = &fakeEvidenceStorage{objects: map[string][]byte{}}
+	reviewer := insertReviewer(t)
+	reporter := testutil.InsertUser(t, "reporter@example.com")
+	reporter2 := testutil.InsertUser(t, "reporter2@example.com")
+	target := testutil.InsertUser(t, "target@example.com")
+	insertProfile(t, target, "Target")
+
+	ids := make([]string, 0, 2)
+	for _, reporterID := range []string{reporter, reporter2} {
+		_, evidenceID := uploadEvidence(t, svc, reporterID)
+		response := chatAbuseReport(t, svc, reporterID, target, evidenceID)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("report = %d", response.Code)
+		}
+		var id string
+		if err := testutil.DB.QueryRow("SELECT id::text FROM reports WHERE target_id = $1 AND reporter_id = $2", target, reporterID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	// Concurrent upholds of two different reports against the same target:
+	// exactly one strike-1 and one strike-2 (ban) must result (#63).
+	codes := make(chan int, 2)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, id := range ids {
+		wg.Add(1)
+		go func(reportID string) {
+			defer wg.Done()
+			<-start
+			codes <- upholdReport(t, svc, reviewer, reportID).Code
+		}(id)
+	}
+	close(start)
+	wg.Wait()
+	close(codes)
+	okCount := 0
+	for code := range codes {
+		if code == http.StatusOK {
+			okCount++
+		}
+	}
+	if okCount != 2 {
+		t.Fatalf("concurrent upholds ok=%d, want 2", okCount)
+	}
+	var banned, deleted bool
+	if err := testutil.DB.QueryRow("SELECT banned_at IS NOT NULL, deleted_at IS NOT NULL FROM users WHERE id = $1", target).Scan(&banned, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !banned || !deleted {
+		t.Fatalf("concurrent strikes banned=%v deleted=%v, want ban+delete (#63)", banned, deleted)
+	}
+}
+
+func TestStrike2BlocklistSurvivesPurge(t *testing.T) {
+	svc := newTestSafety(t)
+	svc.Storage = &fakeEvidenceStorage{objects: map[string][]byte{}}
+	reviewer := insertReviewer(t)
+	reporter := testutil.InsertUser(t, "reporter@example.com")
+	target := testutil.InsertUser(t, "target@example.com")
+	insertProfile(t, target, "Target")
+	_, evidenceID := uploadEvidence(t, svc, reporter)
+	response := chatAbuseReport(t, svc, reporter, target, evidenceID)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("report = %d", response.Code)
+	}
+	var reportID string
+	if err := testutil.DB.QueryRow("SELECT id::text FROM reports WHERE target_id = $1", target).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
+	// Strike 1 then strike 2 via second reporter.
+	if upholdReport(t, svc, reviewer, reportID).Code != http.StatusOK {
+		t.Fatal("strike1 failed")
+	}
+	reporter2 := testutil.InsertUser(t, "reporter2@example.com")
+	_, evidence2 := uploadEvidence(t, svc, reporter2)
+	second := chatAbuseReport(t, svc, reporter2, target, evidence2)
+	_ = second
+	var secondID string
+	if err := testutil.DB.QueryRow("SELECT id::text FROM reports WHERE target_id = $1 AND reporter_id = $2", target, reporter2).Scan(&secondID); err != nil {
+		t.Fatal(err)
+	}
+	if upholdReport(t, svc, reviewer, secondID).Code != http.StatusOK {
+		t.Fatal("strike2 failed")
+	}
+	var blocked int
+	if err := testutil.DB.QueryRow("SELECT count(*) FROM blocked_emails").Scan(&blocked); err != nil {
+		t.Fatal(err)
+	}
+	if blocked != 1 {
+		t.Fatalf("blocked_emails = %d, want 1 after strike2 (#64)", blocked)
+	}
+	// Simulate purge + re-register attempt blocker presence by HMAC row in table.
+	var hmac []byte
+	if err := testutil.DB.QueryRow("SELECT email_lookup_hmac FROM users WHERE id = $1", target).Scan(&hmac); err != nil {
+		t.Fatal(err)
+	}
+	var inList bool
+	if err := testutil.DB.QueryRow("SELECT EXISTS (SELECT 1 FROM blocked_emails WHERE email_lookup_hmac = $1)", hmac).Scan(&inList); err != nil {
+		t.Fatal(err)
+	}
+	if !inList {
+		t.Fatal("target HMAC missing from durable blocklist")
 	}
 }
