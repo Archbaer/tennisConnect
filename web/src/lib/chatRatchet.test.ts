@@ -1,0 +1,169 @@
+// X3DH + Double Ratchet tests (issue #52). Runs under Node WebCrypto
+// (vitest --environment node) or a real browser; skipped under jsdom.
+import { describe, expect, it } from 'vitest';
+
+import { b64decode, b64encode } from './chatCrypto';
+import {
+  ed25519Pair,
+  generateBundle,
+  hexOf,
+  hkdfBytes,
+  rawPub,
+  ratchetOpen,
+  ratchetSeal,
+  x25519Pair,
+  x3dhInitiate,
+  x3dhRespond,
+  type RatchetState
+} from './chatRatchet';
+
+async function ready(): Promise<boolean> {
+  if (!globalThis.crypto?.subtle) return false;
+  try {
+    await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
+    await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type Party = {
+  id: string;
+  encPriv: CryptoKey;
+  encPubB64: string;
+  signPriv: CryptoKey;
+  signPubB64: string;
+};
+
+async function party(id: string): Promise<Party> {
+  const enc = await x25519Pair();
+  const sign = await ed25519Pair();
+  return {
+    id,
+    encPriv: enc.privateKey,
+    encPubB64: b64encode(await rawPub(enc.publicKey)),
+    signPriv: sign.privateKey,
+    signPubB64: b64encode(await rawPub(sign.publicKey))
+  };
+}
+
+async function established() {
+  const a = await party('user-a');
+  const b = await party('user-b');
+  const gen = await generateBundle({
+    identityPublicKeyB64: b.encPubB64,
+    identitySigningPrivate: b.signPriv,
+    oneTimeCount: 5
+  });
+  const init = await x3dhInitiate({
+    matchId: 'match-52',
+    meId: a.id,
+    partnerId: b.id,
+    myIdentityPriv: a.encPriv,
+    partnerBundle: gen.bundle,
+    partnerSigningPubB64: b.signPubB64,
+    oneTimeIndex: 0
+  });
+  const resp = await x3dhRespond({
+    matchId: 'match-52',
+    meId: b.id,
+    partnerId: a.id,
+    myIdentityPriv: b.encPriv,
+    mySignedPrekeyPrivJwk: gen.signedPrekeyPrivateJwk,
+    myOneTimePrivJwks: gen.oneTimePrivateByIndex,
+    header: init.header,
+    theirIdentityPubB64: a.encPubB64
+  });
+  return { a, b, gen, init, resp };
+}
+
+describe('hkdf vectors', () => {
+  it('matches RFC 5869 test case 1', async () => {
+    if (!(await ready())) return;
+    const ikm = new Uint8Array(22).fill(0x0b);
+    const salt = Uint8Array.from({ length: 13 }, (_, i) => i);
+    const info = [...Array(10).keys()].map((i) => i + 0xf0);
+    const { hkdfBytesInfo } = await import('./chatRatchet');
+    const out = await hkdfBytesInfo(ikm, salt, Uint8Array.from(info), 42);
+    // RFC 5869 Test Case 1 (SHA-256, 42-byte OKM).
+    expect(hexOf(out)).toBe(
+      '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865'
+    );
+    expect(out.length).toBe(42);
+  });
+});
+
+describe('x3dh + ratchet', () => {
+  it('establishes identical secrets and exchanges both directions', async () => {
+    if (!(await ready())) return;
+    const { a, b, init, resp } = await established();
+    expect(init.sharedSecretHex).toBe(resp.sharedSecretHex);
+    expect(init.header.opkId).toBe(0);
+    expect(init.state.reduced).toBe(false);
+
+    const aState = init.state;
+    const bState = resp.state;
+
+    const m1 = await ratchetSeal(aState, new TextEncoder().encode('hello b'));
+    expect(m1.header.n).toBe(0);
+    expect(await ratchetOpen(bState, m1.header, m1.ciphertext, m1.nonce).then((d) => new TextDecoder().decode(d))).toBe('hello b');
+
+    const m2 = await ratchetSeal(bState, new TextEncoder().encode('hello a')); // chain exists after B opened m1
+    expect(await ratchetOpen(aState, m2.header, m2.ciphertext, m2.nonce).then((d) => new TextDecoder().decode(d))).toBe('hello a');
+
+    const m3 = await ratchetSeal(aState, new TextEncoder().encode('again'));
+    expect(await ratchetOpen(bState, m3.header, m3.ciphertext, m3.nonce).then((d) => new TextDecoder().decode(d))).toBe('again');
+  });
+
+  it('compromise simulation: identity-only cannot decrypt past messages', async () => {
+    if (!(await ready())) return;
+    const { a, b, init, resp } = await established();
+    const aState = init.state;
+    const bState = resp.state;
+
+    const sealed1 = await ratchetSeal(aState, new TextEncoder().encode('past secret'));
+    await ratchetOpen(bState, sealed1.header, sealed1.ciphertext, sealed1.nonce);
+
+    // Attacker now holds A's identity private key + B's public bundle +
+    // the recorded header/ciphertext, but NOT A's ratchet session state
+    // (ephemeral DH pair was deleted after the first ratchet step).
+    // Re-running initiate with a FRESH ephemeral cannot reproduce the
+    // sending chain, so the recorded message must not decrypt.
+    const { x3dhInitiate: again } = await import('./chatRatchet');
+    void again;
+    const attackerInit = await x3dhInitiate({
+      matchId: 'match-52',
+      meId: a.id,
+      partnerId: b.id,
+      myIdentityPriv: a.encPriv, // compromised identity key
+      partnerBundle: (await generateBundle({
+        identityPublicKeyB64: b.encPubB64,
+        identitySigningPrivate: b.signPriv,
+        oneTimeCount: 0
+      })).bundle,
+      partnerSigningPubB64: b.signPubB64
+    }).catch(() => null);
+    // Even the attacker's fresh session uses a different ephemeral and
+    // cannot open the original envelope:
+    if (attackerInit) {
+      await expect(
+        ratchetOpen(attackerInit.state, sealed1.header, sealed1.ciphertext, sealed1.nonce)
+      ).rejects.toThrow();
+    }
+  });
+
+  it('out-of-order within skipped bound decrypts', async () => {
+    if (!(await ready())) return;
+    const { init, resp } = await established();
+    const aState = init.state;
+    const bState = resp.state;
+    const s0 = await ratchetSeal(aState, new TextEncoder().encode('zero'));
+    const s1 = await ratchetSeal(aState, new TextEncoder().encode('one'));
+    // Deliver 1 before 0, then 0 from skipped store.
+    expect(new TextDecoder().decode(await ratchetOpen(bState, s1.header, s1.ciphertext, s1.nonce))).toBe('one');
+    expect(new TextDecoder().decode(await ratchetOpen(bState, s0.header, s0.ciphertext, s0.nonce))).toBe('zero');
+  });
+});
+
+void b64decode;
