@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { apiJSON, type Photo, type Profile } from '#lib/api';
@@ -72,7 +73,7 @@
 
   {#if step === 1}
     <div class="sheet-card stack">
-      <h2><i class="bi bi-person me-2" aria-hidden="true"></i>Your profile</h2>
+      <h2><Icon name="person" class="me-2" />Your profile</h2>
       {#if loading}
         <p role="status">Loading profile…</p>
       {:else}
@@ -93,7 +94,7 @@
   {:else if step === 2}
     <PhotoManager {photos} onChange={refreshPhotos} />
     <div class="sheet-card stack">
-      <h2><i class="bi bi-geo-alt me-2" aria-hidden="true"></i>Where you play</h2>
+      <h2><Icon name="geo-alt" class="me-2" />Where you play</h2>
       <AreaEditor
         initialArea={areaLabel}
         onSaved={(label) => {
@@ -111,7 +112,7 @@
     </div>
   {:else}
     <div class="sheet-card stack">
-      <h2><i class="bi bi-flag me-2" aria-hidden="true"></i>Ready check</h2>
+      <h2><Icon name="flag" class="me-2" />Ready check</h2>
       <ul class="checklist">
         <li><span>Profile</span><strong>{profile ? 'Saved' : 'Missing'}</strong></li>
         <li><span>Approved photo</span><strong>{photos.filter((photo) => photo.status === 'approved').length} approved</strong></li>

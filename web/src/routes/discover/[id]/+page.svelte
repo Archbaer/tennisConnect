@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import {
@@ -101,7 +102,7 @@
 </svelte:head>
 
 <section class="page detail-page stack">
-  <a class="back" href="/discover"><i class="bi bi-arrow-left" aria-hidden="true"></i> Discover</a>
+  <a class="back" href="/discover"><Icon name="arrow-left" /> Discover</a>
 
   {#if loading}
     <LoadingSkeleton variant="player" />
@@ -126,7 +127,7 @@
         {/if}
         <span class="chip media-chip">{distanceLabel(detail.player.distance_miles)}</span>
         <button class="icon-button card-safety" type="button" onclick={() => openSafety('report')} aria-label={`Safety options for ${detail.player.display_name}`}>
-          <i class="bi bi-flag" aria-hidden="true"></i>
+          <Icon name="flag" />
         </button>
       </div>
 

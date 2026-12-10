@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { api, apiJSON, type ChatEnvelope, type ChatIdentity, type Match, type Profile } from '#lib/api';
   import {
     b64decode,
@@ -588,7 +589,7 @@
 
 <section class="sheet-card stack" aria-labelledby="chat-title">
   <div class="d-flex align-items-center gap-2">
-    <i class="bi bi-chat-dots" aria-hidden="true"></i>
+    <Icon name="chat-dots" />
     <h2 id="chat-title" class="mb-0">Chat</h2>
   </div>
 

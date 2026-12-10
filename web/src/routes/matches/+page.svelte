@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { apiJSON, relativeDate, type Match } from '#lib/api';
@@ -59,7 +60,7 @@
       <p class="kicker">Mutual</p>
       <h1>Matches</h1>
     </div>
-    <a class="btn btn-primary btn-sm" href="/discover"><i class="bi bi-compass" aria-hidden="true"></i> Discover</a>
+    <a class="btn btn-primary btn-sm" href="/discover"><Icon name="compass" /> Discover</a>
   </header>
 
   {#if loading}
@@ -117,7 +118,7 @@
                   use:swipeRow={{ onOpen: () => goto(`/matches/${match.match_id}`) }}
                 >
                   <td class="swipe-cue" aria-hidden="true">
-                    <span class="swipe-cue-label"><i class="bi bi-arrow-up-right" aria-hidden="true"></i> Open match</span>
+                    <span class="swipe-cue-label"><Icon name="arrow-up-right" /> Open match</span>
                   </td>
                   <td data-label="Player">
                     <a class="match-person" href={`/matches/${match.match_id}`}>
@@ -141,12 +142,12 @@
                   </td>
                   <td data-label="Instagram">
                     <span class="chip" class:info={match.has_instagram}>
-                      <i class="bi bi-instagram me-1" aria-hidden="true"></i>{match.has_instagram ? 'Instagram available' : 'No Instagram'}
+                      <Icon name="instagram" class="me-1" />{match.has_instagram ? 'Instagram available' : 'No Instagram'}
                     </span>
                   </td>
                   <td data-label="Actions" class="match-actions">
                     <a class="row-action" href={`/matches/${match.match_id}`} aria-label={`Open match with ${match.display_name}`}>
-                      <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+                      <Icon name="arrow-up-right" />
                     </a>
                     <button
                       class="icon-button dark"
@@ -154,7 +155,7 @@
                       onclick={() => openSafety(match, 'report')}
                       aria-label={`Safety options for ${match.display_name}`}
                     >
-                      <i class="bi bi-flag" aria-hidden="true"></i>
+                      <Icon name="flag" />
                     </button>
                   </td>
                 </tr>

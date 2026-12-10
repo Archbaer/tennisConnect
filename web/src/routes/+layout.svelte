@@ -1,9 +1,9 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import 'bootstrap/dist/css/bootstrap.min.css';
-  import 'bootstrap-icons/font/bootstrap-icons.css';
   import '../app.css';
   import { online, watchConnectivity } from '#lib/offline';
   import { unrevealedMatches } from '#lib/matchState';
@@ -132,7 +132,7 @@
             aria-current={isActive('/dashboard') ? 'page' : undefined}
             href="/dashboard"
           >
-            <i class="bi bi-grid-1x2" aria-hidden="true"></i>
+            <Icon name="grid-1x2" />
             <span>Dashboard</span>
           </a>
           <a
@@ -140,7 +140,7 @@
             aria-current={isActive('/matches') ? 'page' : undefined}
             href="/matches"
           >
-            <i class="bi bi-people" aria-hidden="true"></i>
+            <Icon name="people" />
             <span>Matches{#if $unrevealedMatches > 0}, new match{/if}</span>
             {#if $unrevealedMatches > 0}
               <span class="nav-count" aria-hidden="true">{$unrevealedMatches}</span>
@@ -151,7 +151,7 @@
             aria-current={isActive('/discover') ? 'page' : undefined}
             href="/discover"
           >
-            <i class="bi bi-compass" aria-hidden="true"></i>
+            <Icon name="compass" />
             <span>Discover</span>
           </a>
           <a
@@ -159,7 +159,7 @@
             aria-current={isActive('/profile') ? 'page' : undefined}
             href="/profile"
           >
-            <i class="bi bi-person" aria-hidden="true"></i>
+            <Icon name="person" />
             <span>You</span>
           </a>
           <a
@@ -167,7 +167,7 @@
             aria-current={isActive('/settings') ? 'page' : undefined}
             href="/settings"
           >
-            <i class="bi bi-sliders" aria-hidden="true"></i>
+            <Icon name="sliders" />
             <span>Settings</span>
           </a>
         </nav>
@@ -201,9 +201,9 @@
 
         <div class="header-actions">
           {#if $session === 'suspended'}
-            <a class="btn btn-outline-secondary btn-sm" href="/appeal"><i class="bi bi-shield-exclamation" aria-hidden="true"></i> Appeal</a>
+            <a class="btn btn-outline-secondary btn-sm" href="/appeal"><Icon name="shield-exclamation" /> Appeal</a>
           {:else if !signedIn}
-            <a class="btn btn-primary btn-sm" href="/#sign-in"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Sign in</a>
+            <a class="btn btn-primary btn-sm" href="/#sign-in"><Icon name="box-arrow-in-right" /> Sign in</a>
           {/if}
           <button
             class="theme-toggle"
@@ -255,23 +255,23 @@
         {/key}
       </span>
       <a href="/dashboard" class:active={isActive('/dashboard')} aria-current={isActive('/dashboard') ? 'page' : undefined}>
-        <i class="bi bi-grid-1x2" aria-hidden="true"></i>
+        <Icon name="grid-1x2" />
         <span>Dashboard</span>
       </a>
       <a href="/discover" class:active={isActive('/discover')} aria-current={isActive('/discover') ? 'page' : undefined}>
-        <i class="bi bi-compass" aria-hidden="true"></i>
+        <Icon name="compass" />
         <span>Discover</span>
       </a>
       <a href="/matches" class:active={isActive('/matches')} aria-current={isActive('/matches') ? 'page' : undefined}>
-        <i class="bi bi-people" aria-hidden="true"></i>
+        <Icon name="people" />
         <span>Matches{#if $unrevealedMatches > 0}, new match{/if}</span>
       </a>
       <a href="/profile" class:active={isActive('/profile')} aria-current={isActive('/profile') ? 'page' : undefined}>
-        <i class="bi bi-person" aria-hidden="true"></i>
+        <Icon name="person" />
         <span>You</span>
       </a>
       <a href="/settings" class:active={isActive('/settings')} aria-current={isActive('/settings') ? 'page' : undefined}>
-        <i class="bi bi-sliders" aria-hidden="true"></i>
+        <Icon name="sliders" />
         <span>Settings</span>
       </a>
   </nav>
@@ -361,9 +361,6 @@
     transform: translateY(-50%);
   }
 
-  .sidebar-nav a.active i {
-    color: var(--ball);
-  }
 
   .nav-count {
     display: inline-grid;
@@ -657,9 +654,6 @@
       transition: background 160ms ease, color 160ms ease;
     }
 
-    .tab-bar a i {
-      font-size: 1.25rem;
-    }
 
     .tab-bar a.active {
       margin: 0.25rem 0.12rem;
@@ -669,9 +663,6 @@
       box-shadow: inset 0 2px 0 var(--court-light), var(--card-highlight);
     }
 
-    .tab-bar a.active i {
-      color: var(--court);
-    }
   }
 
   @media (min-width: 768px) {

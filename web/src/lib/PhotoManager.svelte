@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { ApiError, apiJSON, type Photo } from '#lib/api';
   import { online } from '#lib/offline';
@@ -346,9 +347,9 @@
             onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
           />
         {:else if photo && photo.status === 'rejected'}
-          <div class="slot-photo slot-status"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></div>
+          <div class="slot-photo slot-status"><Icon name="exclamation-triangle" /></div>
         {:else}
-          <div class="slot-photo slot-empty"><i class="bi bi-plus-lg" aria-hidden="true"></i></div>
+          <div class="slot-photo slot-empty"><Icon name="plus-lg" /></div>
         {/if}
         <div class="d-flex justify-content-between align-items-center mt-2">
           <span class="score">{order === 1 ? 'Main photo' : `Photo ${order}`}</span>
@@ -385,7 +386,7 @@
   {:else}
     <label for="photo-upload-input">
       <span class="btn btn-primary {busy || !$online ? 'disabled' : ''}">
-        <i class="bi bi-camera" aria-hidden="true"></i> {addControlText(photos.length, busy, stage)}
+        <Icon name="camera" /> {addControlText(photos.length, busy, stage)}
       </span>
       <small>The server validates, strips location metadata and moderates the image.</small>
     </label>

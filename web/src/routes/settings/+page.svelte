@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { goto } from '$app/navigation';
   import { apiJSON } from '#lib/api';
   import AreaSheet from '#lib/AreaSheet.svelte';
@@ -48,45 +49,45 @@
   {:else}
     <div class="settings-grid">
     <section class="sheet-card settings-card" aria-labelledby="settings-account-title">
-      <h2 id="settings-account-title"><i class="bi bi-person me-2" aria-hidden="true"></i>Account</h2>
+      <h2 id="settings-account-title"><Icon name="person" class="me-2" />Account</h2>
       <p class="settings-row settings-row-static">
         <span>Email address — sign-in only</span>
       </p>
       <button class="settings-row" type="button" onclick={signOut}>
         <span>Sign out</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </button>
     </section>
 
     <section class="sheet-card settings-card" aria-labelledby="settings-card-title">
-      <h2 id="settings-card-title"><i class="bi bi-person-vcard me-2" aria-hidden="true"></i>Your card</h2>
+      <h2 id="settings-card-title"><Icon name="person-vcard" class="me-2" />Your card</h2>
       <a class="settings-row" href="/profile/edit">
         <span>Edit profile</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
       <a class="settings-row" href="/profile/play-times">
         <span>Edit play times</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
       <a class="settings-row" href="/profile/photos">
         <span>Manage photos</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
       <button class="settings-row" type="button" onclick={() => areaSheet.open()}>
         <span>Area and discovery radius</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </button>
     </section>
 
     <section class="sheet-card settings-card" aria-labelledby="settings-matching-title">
-      <h2 id="settings-matching-title"><i class="bi bi-people me-2" aria-hidden="true"></i>Matching</h2>
+      <h2 id="settings-matching-title"><Icon name="people" class="me-2" />Matching</h2>
       <button class="settings-row" type="button" onclick={() => matchingSheet.open()}>
         <span>Who you'd like to meet</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </button>
       <a class="settings-row" href="/profile">
         <span>Preview as another player</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
     </section>
 
@@ -101,22 +102,22 @@
     </Disclosure>
 
     <section class="sheet-card settings-card" aria-labelledby="settings-data-title">
-      <h2 id="settings-data-title"><i class="bi bi-database me-2" aria-hidden="true"></i>Your data</h2>
+      <h2 id="settings-data-title"><Icon name="database" class="me-2" />Your data</h2>
       <a class="settings-row" href="/account/export">
         <span>Download my data</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
       <a class="settings-row" href="/account/delete">
         <span>Delete account</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
     </section>
 
     <section class="sheet-card settings-card" aria-labelledby="settings-about-title">
-      <h2 id="settings-about-title"><i class="bi bi-info-circle me-2" aria-hidden="true"></i>About</h2>
+      <h2 id="settings-about-title"><Icon name="info-circle" class="me-2" />About</h2>
       <a class="settings-row" href="/#how">
         <span>How we keep you safe</span>
-        <i class="bi bi-chevron-right settings-chevron" aria-hidden="true"></i>
+        <Icon name="chevron-right" class="settings-chevron" />
       </a>
       <p class="settings-note">E-mail is used for sign-in only. It is never shown to another player.</p>
     </section>
@@ -198,10 +199,6 @@
     box-shadow: none;
   }
 
-  .settings-chevron {
-    color: var(--muted);
-    font-size: 0.75rem;
-  }
 
   .settings-note {
     margin: 0.75rem 0 0;

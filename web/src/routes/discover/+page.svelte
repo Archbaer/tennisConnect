@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { ApiError, apiJSON, distanceLabel, weekdayLabel, type DiscoveryCard } from '#lib/api';
@@ -185,7 +186,7 @@
           onclick={() => openSafety(card, 'report')}
           aria-label={`Safety options for ${card.player.display_name}`}
         >
-          <i class="bi bi-flag" aria-hidden="true"></i>
+          <Icon name="flag" />
         </button>
       </div>
 

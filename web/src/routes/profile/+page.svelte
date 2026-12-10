@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { apiJSON, type Photo, type Profile, weekdayName } from '#lib/api';
   import { playWindows, type PlayWindow } from '#lib/dashboard';
@@ -175,7 +176,7 @@
             <div class="photo-grid">
               {#each photos as photo}
                 <div class="photo-slot">
-                  <div class="photo-placeholder" aria-hidden="true"><i class="bi bi-image"></i></div>
+                  <div class="photo-placeholder" aria-hidden="true"><Icon name="image" /></div>
                   {#if photoUrls[photo.photo_id]}
                     <img
                       src={photoUrls[photo.photo_id]}

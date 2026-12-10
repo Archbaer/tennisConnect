@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { apiJSON, relativeDate, type Match } from '#lib/api';
@@ -72,7 +73,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
       <a class="btn btn-outline-danger align-self-start" href="/matches">Back to matches</a>
     </div>
   {:else if match}
-    <a class="back" href="/matches"><i class="bi bi-arrow-left" aria-hidden="true"></i> Matches</a>
+    <a class="back" href="/matches"><Icon name="arrow-left" /> Matches</a>
 
     <header class="page-head">
       <div class="match-head">
@@ -83,7 +84,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
           <p class="muted mb-0">Matched {relativeDate(match.matched_at)}</p>
         </div>
       </div>
-      <i class="bi bi-people match-icon" aria-hidden="true"></i>
+      <Icon name="people" class="match-icon" />
     </header>
 
     <section class="kpi-strip" aria-label="Match stats">
@@ -134,7 +135,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
 
     <div class="sheet-card stack">
       <div class="d-flex align-items-center gap-2">
-        <i class="bi bi-instagram" aria-hidden="true"></i>
+        <Icon name="instagram" />
         <h2 class="mb-0">Instagram</h2>
       </div>
       <p class="muted mb-0">
@@ -144,7 +145,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
         <p class="instagram mb-0">@{handle}</p>
         <div class="d-flex flex-wrap gap-2">
           <button class="btn btn-primary" onclick={copyHandle} aria-label={`Copy ${match.display_name}'s Instagram handle`}>
-            <i class="bi bi-clipboard" aria-hidden="true"></i> Copy
+            <Icon name="clipboard" /> Copy
           </button>
           <a class="btn btn-outline-secondary" href={`https://instagram.com/${handle}`} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
             Open Instagram
@@ -165,10 +166,10 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
       <p class="muted">Blocking closes the match for both of you and stops new photo and handle access.</p>
       <div class="d-flex flex-wrap gap-2">
         <button class="btn btn-outline-secondary" onclick={() => openSafety('report')}>
-          <i class="bi bi-flag" aria-hidden="true"></i> Report {match.display_name}
+          <Icon name="flag" /> Report {match.display_name}
         </button>
         <button class="btn btn-outline-danger" onclick={() => openSafety('block')}>
-          <i class="bi bi-slash-circle" aria-hidden="true"></i> Block {match.display_name}
+          <Icon name="slash-circle" /> Block {match.display_name}
         </button>
       </div>
     </div>
@@ -198,9 +199,6 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
     min-width: 0;
   }
 
-  .match-icon {
-    color: var(--success);
-  }
 
   .instagram {
     font-size: 1.5rem;
