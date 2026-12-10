@@ -319,8 +319,9 @@ func TestBundlePublishConsumeAndReduced(t *testing.T) {
 
 	putBody := fmt.Sprintf(`{"signed_prekey":{"public_key":%q,"signature":%q},"one_time_prekeys":[%q,%q]}`,
 		b64repeat(5, 32), b64repeat(6, 64), b64repeat(7, 32), b64repeat(8, 32))
-	if response := chatCall(svc.PutBundle, b, http.MethodPut, "/api/v1/chat/prekeys", putBody); response.Code != http.StatusNoContent {
-		t.Fatalf("put bundle = %d: %s", response.Code, response.Body.String())
+	putResponse := chatCall(svc.PutBundle, b, http.MethodPut, "/api/v1/chat/prekeys", putBody)
+	if putResponse.Code != http.StatusOK || !strings.Contains(putResponse.Body.String(), "one_time_prekey_ids") {
+		t.Fatalf("put bundle = %d: %s", putResponse.Code, putResponse.Body.String())
 	}
 
 	for i := 0; i < 2; i++ {
