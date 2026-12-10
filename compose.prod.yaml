@@ -1,0 +1,64 @@
+# Single-host production stack (specs/005): Caddy + Go api + vanilla Postgres.
+# Usage on the VM: docker compose -f compose.prod.yaml up -d
+# Secrets come from .env on the host (chmod 600), never from this file.
+name: tennis-connect
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TC_DOMAIN: ${TC_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+  api:
+    image: ${TC_IMAGE:-tennis-connect:latest}
+    env_file:
+      - .env
+    environment:
+      PHOTO_DIR: /data/photos
+    volumes:
+      - photos:/data/photos
+    expose:
+      - "8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:18-alpine
+    # Tuned for a 1 GB host budget (spec 005). Postgres 18 requires the
+    # volume one level above the data directory (see compose.yaml note).
+    command: >-
+      postgres
+      -c shared_buffers=32MB
+      -c max_connections=25
+      -c work_mem=4MB
+      -c effective_cache_size=256MB
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tennisconnect}
+      POSTGRES_USER: ${POSTGRES_USER:-tennisconnect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  photos:
+  caddy_data:

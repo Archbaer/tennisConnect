@@ -141,6 +141,17 @@ jobs:
             go build ./...
           done
 
+  image-arm64:
+    name: image-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build linux/arm64 image (single-host deploy artifact)
+        run: docker build --platform linux/arm64 -t tennis-connect:arm64-check .
+
   test-nodb:
     name: test-nodb
     runs-on: ubuntu-latest

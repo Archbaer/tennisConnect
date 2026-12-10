@@ -8,11 +8,12 @@ route or background action appears.
 
 - The Go API is the only authority for identity, eligibility, matching,
   moderation, bans, deletion and private-field disclosure.
-- PostgreSQL/PostGIS is the source of truth. Exact coordinates, e-mail addresses,
+- PostgreSQL is the source of truth. Exact coordinates, e-mail addresses,
   date of birth and photo object keys never leave the server.
-- Resend receives a magic-link recipient address at send time. S3 receives the
-  sanitized photo and issues short-lived presigned URLs. Sightengine receives the
-  sanitized photo. Mapbox receives the typed or browser area at write time.
+- Resend receives a magic-link recipient address at send time. Photos live on
+  the host's local disk volume and are served by the API via short-lived
+  HMAC-signed URLs; a human reviewer moderates every photo (no automated
+  provider). Mapbox receives the typed area at write time when configured.
 - Reviewers are a separate identity in `reviewers`. They do not hold player
   profiles and cannot call player routes with a reviewer cookie.
 - The future frontend is untrusted for authorization. It may show or hide a
@@ -120,8 +121,8 @@ their five-minute lifetime.
 
 - Deletion is immediate hiding plus a 30-day recovery boundary. Sign-in within
   the window clears `deleted_at`; after it the hourly cleanup removes the row.
-- Cascades remove database rows. The documented S3 lifecycle rule removes
-  orphaned objects; the API does not enumerate S3 objects.
+- Cascades remove database rows. Orphaned photo files are removed with their
+  rows by the API; the nightly host backup is the only other copy.
 - Export is owner-only, repeatable-read, and excludes other players' private
   data. It never contains e-mail, DOB, coordinates, object keys or signed URLs.
 - Backups may retain deleted data for the provider's retention window. The
@@ -149,10 +150,11 @@ their five-minute lifetime.
 ## Deployment
 
 - The image is distroless, non-root, with no shell or Node runtime.
-- Secrets come from Secrets Manager. `EMAIL_ENCRYPTION_KEY` and `EMAIL_HMAC_KEY`
-  are stable; rotating them breaks account lookup and reviewer TOTP.
-- S3 blocks public access and serves only presigned URLs. RDS is private with
-  30-day PITR.
+- Secrets come from the host `.env` (chmod 600, never committed).
+  `EMAIL_ENCRYPTION_KEY` and `EMAIL_HMAC_KEY` are stable; rotating them breaks
+  account lookup and reviewer TOTP.
+- Photos sit on a private local volume, served only via short-lived signed
+  URLs. Postgres binds no host port (Compose network only).
 - No CD exists. `main` does not deploy.
 
 ## Accepted risks
@@ -170,15 +172,14 @@ their five-minute lifetime.
 - CD is deferred; `main` deploys nothing automatically.
 - The static app uses SvelteKit build-time script hashes plus a Go
   `frame-ancestors 'none'` header. `style-src` keeps `'unsafe-inline'` because
-  Svelte emits inline style attributes. The S3 image/connect source is a
-  region-scoped wildcard host; pin it to the exact bucket origin when the
-  production bucket name is fixed.
+  Svelte emits inline style attributes. Photo URLs are same-origin, so no
+  external image source is needed.
 - Playwright covers Chromium only. iOS Safari and Android Chrome need a manual
   accessibility and upload pass.
 
 ## Final verification, 2026-11-24
 
-- `go test -race ./...` against PostGIS: all packages pass.
+- `go test -race ./...` against PostgreSQL: all packages pass.
 - `go vet ./...`, `gofmt -l .`, `go mod verify`, `go mod tidy -diff`: clean.
 - `govulncheck ./...`: no vulnerabilities (toolchain go1.26.11).
 - `gitleaks detect --source .`: 99 commits, no leaks.
@@ -192,7 +193,7 @@ their five-minute lifetime.
 
 ## Verification before merge
 
-- `go test -race -count=2 -shuffle=on ./...` against the PostGIS test database.
+- `go test -race -count=2 -shuffle=on ./...` against the PostgreSQL test database.
 - `go vet ./...`, `gofmt`, `go mod verify`, `go mod tidy -diff`.
 - `govulncheck ./...` and `gitleaks detect --source .`.
 - Route matrix above exercised by tests, including IDOR and cross-user reads.

@@ -11,20 +11,20 @@ Contributor setup, migrations and local provider configuration.
 - `internal/auth` — magic links, sessions, rate limits, Resend sender.
 - `internal/profile` — profile and availability.
 - `internal/photos` — validation, upload, processing, moderation state.
-- `internal/storage` — private S3 presigning and object access.
-- `internal/moderation` — Sightengine client and verdict policy.
+- `internal/storage` — local photo files and HMAC-signed URLs.
+- `internal/moderation` — manual (reviewer-only) moderation verdicts.
 - `internal/location` — Mapbox geocoding, home area and travel destination.
 - `internal/discovery` — eligibility, filters, whole-mile cards and signed photo URLs.
 - `internal/textguard` — contact-detail detection shared by profile and moderation.
 - `internal/saferead` — bounded reader shared by storage and moderation.
-- `internal/testutil` — PostGIS test harness and fixtures.
+- `internal/testutil` — PostgreSQL test harness and fixtures.
 - `migrations/` — operational SQL migrations; `docs/design/` — design artifacts.
 
 ## Local backend
 
 Requirements: Go 1.26, Docker, Docker Compose, and OpenSSL.
 
-Start PostgreSQL/PostGIS:
+Start PostgreSQL:
 
 ```sh
 docker compose up -d database
@@ -117,13 +117,15 @@ local database has the current schema. It prints a browser cookie and a `curl`
 example; it never adds a server-side login bypass.
 
 Use the printed cookie in the browser console, or run the analogous SQL only
-against the local `tennisconnect` database. The seeded photo URLs point at the
-local fake S3 bucket, so thumbnails stay broken until real S3 or MinIO exists;
-card data, matches, settings and recovery still work.
+against the local `tennisconnect` database. Seeded photo rows have no files
+on local disk, so those thumbnails 404; uploads you make locally are stored
+under `PHOTO_DIR` (default `./data/photos`) and served signed.
 
 Mapbox geocoding is optional. Set `MAPBOX_ACCESS_TOKEN` to a Mapbox access token to enable area lookup. Without it the server starts normally and `PUT /api/v1/location` and `PUT /api/v1/location/travel` return 503; reads and discovery still serve previously stored areas. Area lookups send the typed area or the browser coordinates to Mapbox and request `permanent=true` results because the centroid and coarse label are stored. Selecting Mapbox as a subprocessor that receives exact coordinates at write time needs the vendor data-protection addendum and a card or enterprise contract for permanent geocoding before launch.
 
-Private photo storage is optional locally. Set `S3_BUCKET` and `AWS_REGION` (for example `eu-west-2`) plus credentials from the standard AWS chain to enable uploads. When no credentials exist, set `AWS_EC2_METADATA_DISABLED=true` so the AWS SDK does not wait on instance metadata. Without `S3_BUCKET` the server starts normally and the photo endpoints return 503; `AWS_REGION` is required whenever `S3_BUCKET` is set. The bucket must block all public access, enforce TLS-only access, and allow browser `PUT` from the app origin with the `content-type` header. Never apply a public ACL.
+Photo storage is a local directory (`PHOTO_DIR`, default `./data/photos`),
+always enabled. Set `RESEND_API_KEY` to send real email; without it the
+server boots and logs magic links (local/staging only).
 
 Local credentials and insecure cookies are for the local Docker database and HTTP development only. Production requires TLS, secure cookies, secret-managed keys, and a production Resend sender. Trust proxy headers only behind a trusted proxy that appends the real client address.
 

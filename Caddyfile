@@ -1,0 +1,11 @@
+# Automatic HTTPS for TC_DOMAIN (real DNS name) or plain HTTP on localhost.
+{$TC_DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy api:8080
+	header {
+		-Server
+	}
+	log {
+		output stdout
+	}
+}
