@@ -339,8 +339,26 @@
     }
   }
 
+  let pollInFlight = false;
+
   async function pollRemote() {
     if (!unlocked || !partnerIdentity || match.chat_state !== 'active') return;
+    // Coalesce concurrent polls (interval + manual click + unlock): two
+    // overlapping establishment/decrypt passes raced on session state and
+    // intermittently lost the first ratchet envelope in CI.
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      await pollRemoteInner();
+    } finally {
+      pollInFlight = false;
+    }
+  }
+
+  async function pollRemoteInner() {
+    const currentUnlocked = unlocked;
+    const currentPartner = partnerIdentity;
+    if (!currentUnlocked || !currentPartner) return;
     try {
       const page = await apiJSON<{ messages: ChatEnvelope[] }>(
         `/api/v1/chat/messages?match_id=${encodeURIComponent(match.match_id)}`
@@ -358,7 +376,7 @@
             const st = await establishIfNeeded(envelope);
             if (!st) throw new Error('No ratchet session yet.');
             text = await openRatchet({
-              unlocked,
+              unlocked: currentUnlocked,
               state: st,
               header: {
                 dhPub: envelope.header_dh_pub,
@@ -372,8 +390,8 @@
             });
           } else {
             text = await openMessage({
-              unlocked,
-              partnerEncryptionPublicKey: partnerIdentity.encryption_public_key,
+              unlocked: currentUnlocked,
+              partnerEncryptionPublicKey: currentPartner.encryption_public_key,
               matchId: match.match_id,
               seq: envelope.seq,
               ciphertext: b64decode(envelope.ciphertext_b64),
@@ -388,7 +406,7 @@
             text,
             clientTs: envelope.client_ts
           };
-          await storeLocalMessage(unlocked, local);
+          await storeLocalMessage(currentUnlocked, local);
           if (!messages.some((item) => item.seq === envelope.seq && item.senderId === envelope.sender_id)) {
             messages = [...messages, local].sort((a, b) => a.seq - b.seq);
           }
