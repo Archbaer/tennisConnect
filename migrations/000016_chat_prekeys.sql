@@ -24,6 +24,7 @@ CREATE INDEX chat_one_time_prekeys_user_idx
 ALTER TABLE chat_envelopes
     ADD COLUMN header_dh_pub text,
     ADD COLUMN header_pn int,
-    ADD COLUMN header_opk_id bigint;
+    ADD COLUMN header_opk_id bigint,
+    ADD COLUMN eph_pub text;
 
 COMMIT;

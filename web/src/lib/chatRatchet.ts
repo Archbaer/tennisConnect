@@ -215,7 +215,7 @@ export async function x3dhRespond(args: {
   partnerId: string;
   myIdentityPriv: CryptoKey;
   mySignedPrekeyPrivJwk: JsonWebKey;
-  myOneTimePrivJwks: JsonWebKey[];
+  myOneTimePrivJwks: Record<number, JsonWebKey> | JsonWebKey[];
   header: RatchetHeader;
   theirIdentityPubB64: string;
 }): Promise<{ state: RatchetState; sharedSecretHex: string }> {
@@ -228,7 +228,10 @@ export async function x3dhRespond(args: {
   ];
   let reduced = true;
   if (args.header.opkId !== undefined) {
-    const opkPriv = args.myOneTimePrivJwks[args.header.opkId];
+    const byId = args.myOneTimePrivJwks as Record<number, JsonWebKey>;
+    const opkPriv = Array.isArray(args.myOneTimePrivJwks)
+      ? args.myOneTimePrivJwks[args.header.opkId]
+      : byId[args.header.opkId];
     if (!opkPriv) throw new Error('Unknown one-time prekey.');
     const key = await crypto.subtle.importKey('jwk', opkPriv, { name: 'X25519' }, false, ['deriveBits']);
     parts.push(await dh(key, args.header.ephPub));

@@ -136,6 +136,10 @@ export type ChatEnvelope = {
   nonce_b64: string;
   frank_sig_b64: string;
   created_at: string;
+  header_dh_pub?: string;
+  header_pn?: number;
+  header_opk_id?: number;
+  eph_pub?: string;
 };
 
 export type Report = {

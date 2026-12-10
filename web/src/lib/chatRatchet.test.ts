@@ -167,3 +167,48 @@ describe('x3dh + ratchet', () => {
 });
 
 void b64decode;
+
+describe('server-id one-time prekey mapping (#52 regression)', () => {
+  it('responder resolves OPK private key by server id, not local index', async () => {
+    if (!(await ready())) return;
+    const a = await party('user-a');
+    const b = await party('user-b');
+    const gen = await generateBundle({
+      identityPublicKeyB64: b.encPubB64,
+      identitySigningPrivate: b.signPriv,
+      oneTimeCount: 3
+    });
+    // Simulate server-assigned ids 1042..1044 (global bigint sequence).
+    const serverIds = [1042, 1043, 1044];
+    const bundleWithServerIds = {
+      ...gen.bundle,
+      oneTimePrekeys: gen.bundle.oneTimePrekeys.map((k, i) => ({ id: serverIds[i], publicKey: k.publicKey }))
+    };
+    const init = await x3dhInitiate({
+      matchId: 'match-52',
+      meId: a.id,
+      partnerId: b.id,
+      myIdentityPriv: a.encPriv,
+      partnerBundle: bundleWithServerIds,
+      partnerSigningPubB64: b.signPubB64,
+      oneTimeIndex: 1 // second prekey -> server id 1043
+    });
+    expect(init.header.opkId).toBe(1043);
+    const byServerId: Record<number, JsonWebKey> = {};
+    serverIds.forEach((id, i) => (byServerId[id] = gen.oneTimePrivateByIndex[i]));
+    const resp = await x3dhRespond({
+      matchId: 'match-52',
+      meId: b.id,
+      partnerId: a.id,
+      myIdentityPriv: b.encPriv,
+      mySignedPrekeyPrivJwk: gen.signedPrekeyPrivateJwk,
+      myOneTimePrivJwks: byServerId,
+      header: init.header,
+      theirIdentityPubB64: a.encPubB64
+    });
+    expect(resp.sharedSecretHex).toBe(init.sharedSecretHex);
+    const sealed = await ratchetSeal(init.state, new TextEncoder().encode('by server id'));
+    const opened = await ratchetOpen(resp.state, sealed.header, sealed.ciphertext, sealed.nonce);
+    expect(new TextDecoder().decode(opened)).toBe('by server id');
+  });
+});

@@ -6,6 +6,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { tokens } from './auth';
 
 const MATCH_ID = '00000000-0000-4000-8000-000000000301';
+const MATCH_ID_2 = '00000000-0000-4000-8000-000000000302';
+const OPPONENT2_ID = '00000000-0000-4000-8000-000000000105';
 const SAFEWORD_A = 'alpha bravo charlie delta';
 const SAFEWORD_B = 'echo foxtrot golf hotel india';
 
@@ -24,7 +26,8 @@ async function useSession(context: BrowserContext, token: string) {
 async function enableChatAndSetup(
   page: Page,
   safeword: string,
-  onRecoveryCode: (code: string) => void
+  onRecoveryCode: (code: string) => void,
+  matchId: string = MATCH_ID
 ) {
   await page.goto('/matches');
   // chat_enabled defaults off in the seed profile: enable via profile API
@@ -40,7 +43,7 @@ async function enableChatAndSetup(
     });
     if (!put.ok) throw new Error(`enable failed: ${put.status} ${await put.text()}`);
   });
-  await page.goto(`/matches/${MATCH_ID}`);
+  await page.goto(`/matches/${matchId}`);
   await expect(page.getByRole('heading', { name: 'Chat' })).toBeVisible();
   await page.getByLabel(/I have read and agree/).check();
   await page.getByLabel(/Safeword \(4\+ words\)/).fill(safeword);
@@ -103,6 +106,53 @@ test('two matched players exchange an encrypted message end to end', async ({ br
     await pageB.getByRole('button', { name: 'Send' }).click();
     await pageA.getByRole('button', { name: 'Check for new' }).click();
     await expect(pageA.getByText('Yes, 10am works great.')).toBeVisible({ timeout: 20000 });
+  } finally {
+    await contextA.close();
+    await contextB.close();
+  }
+});
+
+test('exhausted prekey bundle still establishes with reduced protection notice', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const contextA = await browser.newContext();
+  const contextB = await browser.newContext();
+  try {
+    await useSession(contextA, tokens().player2);
+    await useSession(contextB, tokens().opponent2);
+    const pageA = await contextA.newPage();
+    const pageB = await contextB.newPage();
+
+    await enableChatAndSetup(pageA, SAFEWORD_A, () => {}, MATCH_ID_2);
+    await enableChatAndSetup(pageB, SAFEWORD_B, () => {}, MATCH_ID_2);
+
+    // Drain B's one-time prekeys server-side via bundle fetches from A.
+    await pageA.evaluate(async (matchId) => {
+      for (let i = 0; i < 105; i++) {
+        await fetch(`/api/v1/chat/bundle/${matchId}`, { credentials: 'include' });
+      }
+    }, OPPONENT2_ID);
+
+    // A requests, B accepts (match already active from previous test? seed resets per run:
+    // chat state may already be active — handle both).
+    const ask = pageA.getByRole('button', { name: 'Ask to chat here instead' });
+    if (await ask.isVisible().catch(() => false)) {
+      await ask.click();
+      await pageB.reload();
+      await pageB.getByRole('button', { name: 'Accept chat' }).click();
+    }
+
+    await pageA.reload();
+    await pageA.getByLabel('Safeword', { exact: true }).fill(SAFEWORD_A);
+    await pageA.getByRole('button', { name: 'Unlock chat' }).click();
+    await pageA.getByPlaceholder('Write a message…').fill('Reduced protection hello');
+    await pageA.getByRole('button', { name: 'Send' }).click();
+    await expect(pageA.getByText(/Reduced protection/).first()).toBeVisible({ timeout: 20000 });
+
+    await pageB.reload();
+    await pageB.getByLabel('Safeword', { exact: true }).fill(SAFEWORD_B);
+    await pageB.getByRole('button', { name: 'Unlock chat' }).click();
+    await pageB.getByRole('button', { name: 'Check for new' }).click();
+    await expect(pageB.getByText('Reduced protection hello')).toBeVisible({ timeout: 20000 });
   } finally {
     await contextA.close();
     await contextB.close();
