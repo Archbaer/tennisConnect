@@ -64,12 +64,16 @@ func linkBindingCookie(token string) *http.Cookie {
 	return &http.Cookie{Name: linkCookieName, Value: linkBindingValue(token)}
 }
 
+func linkBindingCookieSecure(token string, secure bool) *http.Cookie {
+	return &http.Cookie{Name: linkCookieNameFor(secure), Value: linkBindingValue(token)}
+}
+
 func verifyTokenRequest(auth *Service, token string) *httptest.ResponseRecorder {
-	return authFormRequestCookies(auth.VerifyLink, "/api/v1/auth/verify", url.Values{"token": {token}}, linkBindingCookie(token))
+	return authFormRequestCookies(auth.VerifyLink, "/api/v1/auth/verify", url.Values{"token": {token}}, linkBindingCookieSecure(token, auth.CookieSecure))
 }
 
 func registerRequest(auth *Service, token, birthDate string) *httptest.ResponseRecorder {
-	return authFormRequestCookies(auth.Register, "/api/v1/auth/register", url.Values{"token": {token}, "birth_date": {birthDate}}, linkBindingCookie(token))
+	return authFormRequestCookies(auth.Register, "/api/v1/auth/register", url.Values{"token": {token}, "birth_date": {birthDate}}, linkBindingCookieSecure(token, auth.CookieSecure))
 }
 
 func countAuthRows(t *testing.T, table string) int {
@@ -258,7 +262,7 @@ func TestVerifyIssuesRecoverySessionForDeletedUser(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"recovery":true`) {
 		t.Fatalf("missing recovery marker: %s", response.Body.String())
 	}
-	if cookie := responseCookie(t, response, recoveryCookie); cookie == nil {
+	if cookie := responseCookie(t, response, recoveryCookieNameFor(auth.CookieSecure)); cookie == nil {
 		t.Fatal("response has no recovery cookie")
 	}
 	if cookie := responseCookie(t, response, "tennisconnect_session"); cookie != nil {
