@@ -92,3 +92,26 @@ func TestCheckBlocksObfuscatedForms(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckColonAndKeycapPhoneSeparators(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+	}{
+		{name: "colon separated phone", text: "call 07700:900123"},
+		{name: "keycap digits", text: "call 0\ufe0f\u20e37\ufe0f\u20e37\ufe0f\u20e30\ufe0f\u20e30\ufe0f\u20e39\ufe0f\u20e30\ufe0f\u20e30\ufe0f\u20e31\ufe0f\u20e32\ufe0f\u20e33\ufe0f\u20e3 now"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reason, found := Check(test.text)
+			if !found || reason != ReasonPhone {
+				t.Fatalf("Check(%q) = %v, %v; want phone, true", test.text, reason, found)
+			}
+		})
+	}
+	for _, legit := range []string{"meet at 12:30 on court 3", "I play tennis on Tuesdays"} {
+		if _, found := Check(legit); found {
+			t.Fatalf("Check(%q) flagged legitimate text", legit)
+		}
+	}
+}

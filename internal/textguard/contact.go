@@ -25,10 +25,10 @@ var (
 	contactDomain = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?::\d+)?(?:/\S*)?`)
 	contactEmail  = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	contactSocial = regexp.MustCompile(`(?i)(?:instagram\.com|instagr\.am)/\S*|(?:^|[^A-Za-z0-9_])@[A-Za-z0-9_.-]+`)
-	contactPhone  = regexp.MustCompile(`\+?\d[\d\s()./,;_-]{6,}\d`)
+	contactPhone  = regexp.MustCompile(`\+?\d[\d\s()./,;:×x_-]{6,}\d`)
 
 	// contactPhoneLetters catches numbers where O/o stand in for zero.
-	contactPhoneLetters = regexp.MustCompile(`\+?[0-9Oo][0-9Oo\s()./,;_-]{6,}[0-9Oo]`)
+	contactPhoneLetters = regexp.MustCompile(`\+?[0-9Oo][0-9Oo\s()./,;:×x_-]{6,}[0-9Oo]`)
 
 	atDotPhrase = regexp.MustCompile(`(?i)\b[A-Za-z0-9._%+\-]+\s+at\s+[A-Za-z0-9\-]+(?:\s+dot\s+[A-Za-z0-9\-]+)+\b`)
 	atWord      = regexp.MustCompile(`(?i)\s+at\s+`)
@@ -65,6 +65,11 @@ func Normalise(text string) string {
 	builder.Grow(len(text))
 	for _, r := range norm.NFKC.String(text) {
 		if unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		// Combining enclosing marks (keycap U+20E3) and variation selectors
+		// otherwise split digit runs past the phone check (#68).
+		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
 			continue
 		}
 		switch r {

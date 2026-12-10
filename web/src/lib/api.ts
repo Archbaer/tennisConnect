@@ -15,11 +15,14 @@ export async function api(path: string, init: RequestInit = {}): Promise<Respons
   }
   let response: Response;
   try {
+    // Only default to JSON for string bodies: FormData must keep its
+    // browser-generated multipart boundary (#65 evidence uploads).
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
     response = await fetch(`${apiBase}${path}`, {
       ...init,
       credentials: 'include',
       headers: {
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...init.headers
       }
     });

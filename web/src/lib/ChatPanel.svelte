@@ -88,10 +88,21 @@
       identityReady = await hasLocalIdentity();
       const localFp = identityReady ? await localFingerprint() : null;
       if (identityReady && own && !own.exists) {
-        // Orphan local identity from a failed setup (#43): clear it so the
-        // setup form comes back instead of a dead-end action button.
-        await clearLocalIdentity();
-        identityReady = false;
+        // Possibly another account's identity on a shared browser (#67):
+        // NEVER auto-destroy it. Only clear when this account previously
+        // recorded the local fingerprint as its own pending setup.
+        const pendingKey = `chat-pending-fp:${me || 'device'}`;
+        const pending = localStorage.getItem(pendingKey);
+        if (pending && localFp === pending) {
+          await clearLocalIdentity();
+          identityReady = false;
+        } else {
+          // Leave the foreign identity untouched; this account needs its
+          // own setup/recovery on this device.
+          needsRecovery = false;
+          identityReady = false;
+          error = 'A chat identity from a different account exists on this browser. Sign in with that account to use it, or set up your own below (this replaces it only after successful setup).';
+        }
       } else if (identityReady && own?.exists && own.fingerprint && localFp !== own.fingerprint) {
         // Different device identity than the server's: needs recovery.
         needsRecovery = true;
@@ -106,12 +117,25 @@
     }
   }
 
+  function acknowledgePartnerIdentity() {
+    if (!partnerIdentity) return;
+    localStorage.setItem(`chat-fp-${match.match_id}`, partnerIdentity.fingerprint);
+    localStorage.setItem(`chat-fp-ack-${match.match_id}`, partnerIdentity.fingerprint);
+    identityChanged = false;
+  }
+
   async function loadPartner() {
     try {
       partnerIdentity = await apiJSON<ChatIdentity>(`/api/v1/chat/identity/${match.player_id}`);
-      const stored = localStorage.getItem(`chat-fp-${match.match_id}`);
-      if (stored && stored !== partnerIdentity.fingerprint) identityChanged = true;
-      if (partnerIdentity) localStorage.setItem(`chat-fp-${match.match_id}`, partnerIdentity.fingerprint);
+      const stored = localStorage.getItem(`chat-fp-ack-${match.match_id}`);
+      const baseline = localStorage.getItem(`chat-fp-${match.match_id}`);
+      if (baseline && partnerIdentity.fingerprint !== baseline) {
+        // Changed since first seen and not yet acknowledged: warn on every
+        // visit until the user explicitly acknowledges below (#67).
+        identityChanged = stored !== partnerIdentity.fingerprint;
+      } else if (!baseline) {
+        localStorage.setItem(`chat-fp-${match.match_id}`, partnerIdentity.fingerprint);
+      }
     } catch {
       partnerIdentity = null;
     }
@@ -135,6 +159,7 @@
         return;
       }
       const created = await createIdentity(safeword.trim());
+      localStorage.setItem(`chat-pending-fp:${me || 'device'}`, created.identity.fingerprint);
       recoveryCodeShown = created.recoveryCode;
       await apiJSON('/api/v1/chat/identity', {
         method: 'POST',
@@ -152,6 +177,7 @@
       });
       // Persist locally only now that the server accepted everything (#43).
       await persistIdentity(created.wrapped, created.salt, created.identity);
+      localStorage.removeItem(`chat-pending-fp:${me || 'device'}`);
       await requestPersistentStorage();
       identityReady = true;
       unlocked = await unlockIdentity(safeword.trim());
@@ -603,7 +629,12 @@
         <p class="muted mb-0">
           Safety number <code>{partnerIdentity.fingerprint.slice(0, 8)}…{partnerIdentity.fingerprint.slice(-8)}</code>
           · messages are end-to-end encrypted with forward secrecy
-          {#if identityChanged}· <strong>identity changed — verify before trusting old threads</strong>{/if}
+          {#if identityChanged}
+            · <strong>identity changed — verify before trusting old threads</strong>
+            <button class="btn btn-outline-secondary btn-sm ms-1" type="button" onclick={acknowledgePartnerIdentity}>
+              I recognise this new identity
+            </button>
+          {/if}
         </p>
       {/if}
       {#if reducedProtection}
