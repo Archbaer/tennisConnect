@@ -139,6 +139,16 @@ func validateImage(data []byte, declaredType string) (validatedImage, error) {
 	return validatedImage{data: output.Bytes()}, nil
 }
 
+// ValidateEvidenceImage validates and re-encodes a screenshot through the
+// same caps and sanitisation as profile photos, for private evidence storage.
+func ValidateEvidenceImage(data []byte, declaredType string) ([]byte, error) {
+	validated, err := validateImage(data, declaredType)
+	if err != nil {
+		return nil, err
+	}
+	return validated.data, nil
+}
+
 func jpegEXIFOrientation(data []byte) int {
 	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
 		return 1

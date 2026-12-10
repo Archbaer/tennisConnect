@@ -17,6 +17,7 @@ import (
 
 	"tennisconnect/internal/account"
 	"tennisconnect/internal/auth"
+	"tennisconnect/internal/chat"
 	"tennisconnect/internal/config"
 	"tennisconnect/internal/discovery"
 	"tennisconnect/internal/location"
@@ -45,7 +46,7 @@ func healthHandler(ping func(context.Context) error) http.HandlerFunc {
 	}
 }
 
-func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *location.Service, discoverySvc *discovery.Service, matchSvc *matches.Service, safetySvc *safety.Service, accountSvc *account.Service, reviewerSvc *reviewer.Service, ping func(context.Context) error) *http.ServeMux {
+func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *location.Service, discoverySvc *discovery.Service, matchSvc *matches.Service, safetySvc *safety.Service, accountSvc *account.Service, reviewerSvc *reviewer.Service, chatSvc *chat.Service, ping func(context.Context) error) *http.ServeMux {
 	mux := http.NewServeMux()
 	profiles := &profile.Service{DB: authSvc.DB, AppBaseURL: authSvc.AppBaseURL}
 	mux.Handle("GET /healthz", healthHandler(ping))
@@ -74,6 +75,19 @@ func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *locati
 	mux.Handle("GET /api/v1/matches/{id}/instagram", authSvc.RequireUser(matchSvc.Instagram))
 	mux.Handle("POST /api/v1/blocks", authSvc.RequireUser(matchSvc.Block))
 	mux.Handle("POST /api/v1/reports", authSvc.RequireUser(safetySvc.Report))
+	mux.Handle("POST /api/v1/safety/chat-evidence", authSvc.RequireUser(safetySvc.UploadEvidence))
+	mux.Handle("GET /api/v1/account/safety-notice", authSvc.RequireAccount(safetySvc.Notice))
+	mux.Handle("POST /api/v1/chat/identity", authSvc.RequireUser(chatSvc.PublishIdentity))
+	mux.Handle("GET /api/v1/chat/identity/{userId}", authSvc.RequireUser(chatSvc.GetIdentity))
+	mux.Handle("POST /api/v1/chat/consent", authSvc.RequireUser(chatSvc.Consent))
+	mux.Handle("PUT /api/v1/chat/recovery", authSvc.RequireUser(chatSvc.PutRecovery))
+	mux.Handle("GET /api/v1/chat/recovery", authSvc.RequireUser(chatSvc.GetRecovery))
+	mux.Handle("POST /api/v1/matches/{id}/chat/request", authSvc.RequireUser(chatSvc.Request))
+	mux.Handle("POST /api/v1/matches/{id}/chat/accept", authSvc.RequireUser(chatSvc.Accept))
+	mux.Handle("POST /api/v1/matches/{id}/chat/decline", authSvc.RequireUser(chatSvc.Decline))
+	mux.Handle("POST /api/v1/chat/messages", authSvc.RequireUser(chatSvc.Send))
+	mux.Handle("GET /api/v1/chat/messages", authSvc.RequireUser(chatSvc.List))
+	mux.Handle("POST /api/v1/chat/messages/ack", authSvc.RequireUser(chatSvc.Ack))
 	mux.Handle("DELETE /api/v1/account", authSvc.RequireUser(accountSvc.Delete))
 	mux.Handle("GET /api/v1/account/export", authSvc.RequireUser(accountSvc.Export))
 	mux.Handle("GET /api/v1/account/recovery", http.HandlerFunc(authSvc.RecoveryStatus))
@@ -91,6 +105,7 @@ func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *locati
 	mux.Handle("GET /api/v1/reviewer/reports/{id}", reviewerSvc.RequireReviewer(safetySvc.Detail))
 	mux.Handle("POST /api/v1/reviewer/reports/{id}/dismiss", reviewerSvc.RequireReviewer(safetySvc.Dismiss))
 	mux.Handle("POST /api/v1/reviewer/reports/{id}/ban", reviewerSvc.RequireReviewer(safetySvc.Ban))
+	mux.Handle("POST /api/v1/reviewer/reports/{id}/uphold", reviewerSvc.RequireReviewer(safetySvc.Uphold))
 	return mux
 }
 
@@ -155,6 +170,15 @@ func Run() error {
 		SendMagicLink:      mailer,
 	}
 	safetySvc := &safety.Service{DB: db, AppBaseURL: cfg.AppBaseURL, HMACKey: cfg.EmailHMACKey}
+	if photoStore != nil {
+		safetySvc.Storage = photoStore
+	}
+	chatSvc := &chat.Service{
+		DB:                 db,
+		AppBaseURL:         cfg.AppBaseURL,
+		EmailEncryptionKey: cfg.EmailEncryptionKey,
+		NotifyChatRequest:  auth.NewNotificationMailer(cfg.ResendAPIKey, cfg.EmailFrom),
+	}
 	accountSvc := &account.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
 	reviewerSvc := &reviewer.Service{
 		DB:                 db,
@@ -168,7 +192,7 @@ func Run() error {
 	if err := validateWebDir(cfg.WebDir); err != nil {
 		return err
 	}
-	mux := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, db.PingContext)
+	mux := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, chatSvc, db.PingContext)
 	if cfg.WebDir != "" {
 		mux.Handle("/", spaHandler(cfg.WebDir))
 	}
@@ -206,6 +230,9 @@ func Run() error {
 			}
 			if err == nil {
 				err = safetySvc.CleanupExpired(cleanupCtx)
+			}
+			if err == nil {
+				err = chatSvc.CleanupExpired(cleanupCtx)
 			}
 			if err == nil {
 				err = accountSvc.CleanupExpired(cleanupCtx)

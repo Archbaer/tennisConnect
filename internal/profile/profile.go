@@ -38,6 +38,9 @@ type profileInput struct {
 	// PlayStyle preferences are optional enums shown as discovery chips.
 	Competitiveness *string `json:"competitiveness"`
 	Format          *string `json:"format"`
+	// ChatEnabled is opt-in (default off); enabling additionally requires
+	// the chat consent receipt and a device identity (internal/chat).
+	ChatEnabled bool `json:"chat_enabled"`
 	// Age is server-computed from users.birth_date; a client value is ignored.
 	Age int `json:"age,omitempty"`
 }
@@ -264,8 +267,8 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 		INSERT INTO profiles (
 			user_id, display_name, gender, skill_level, ranking, bio,
 			gender_preference, min_age, max_age, skill_tolerance, instagram_handle,
-			competitiveness, format
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			competitiveness, format, chat_enabled
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (user_id) DO UPDATE SET
 			display_name = EXCLUDED.display_name,
 			gender = EXCLUDED.gender,
@@ -279,9 +282,10 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 			instagram_handle = EXCLUDED.instagram_handle,
 			competitiveness = EXCLUDED.competitiveness,
 			format = EXCLUDED.format,
+			chat_enabled = EXCLUDED.chat_enabled,
 			updated_at = now()`, userID, input.DisplayName, input.Gender, input.SkillLevel, input.Ranking, input.Bio,
 		input.GenderPreference, input.MinAge, input.MaxAge, input.SkillTolerance, input.InstagramHandle,
-		input.Competitiveness, input.Format)
+		input.Competitiveness, input.Format, input.ChatEnabled)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -326,11 +330,11 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 	err = tx.QueryRowContext(ctx, `
 		SELECT display_name, gender, skill_level, ranking, bio,
 			gender_preference, min_age, max_age, skill_tolerance, instagram_handle,
-			competitiveness, format
+			competitiveness, format, chat_enabled
 		FROM profiles WHERE user_id = $1`, userID).Scan(
 		&input.DisplayName, &input.Gender, &input.SkillLevel, &ranking, &input.Bio,
 		&input.GenderPreference, &input.MinAge, &input.MaxAge, &input.SkillTolerance, &instagram,
-		&competitiveness, &format)
+		&competitiveness, &format, &input.ChatEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpapi.WriteError(w, http.StatusNotFound, "profile not found")
 		return

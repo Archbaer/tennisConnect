@@ -2,12 +2,18 @@ package safety
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"tennisconnect/internal/testutil"
 )
@@ -195,5 +201,155 @@ func TestReportRateLimit(t *testing.T) {
 	}
 	if response.Header().Get("Retry-After") == "" {
 		t.Fatal("missing Retry-After")
+	}
+}
+
+type fakeEvidenceStorage struct{ objects map[string][]byte }
+
+func (f *fakeEvidenceStorage) Put(_ context.Context, key string, data []byte) error {
+	f.objects[key] = data
+	return nil
+}
+
+func (f *fakeEvidenceStorage) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
+	if _, ok := f.objects[key]; !ok {
+		return "", errors.New("missing")
+	}
+	return "https://evidence.example.test/" + key, nil
+}
+
+func uploadEvidence(t *testing.T, svc *Service, userID string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("evidence", "screenshot.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(testutil.PhotoJPEG(t, 40, 30)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/safety/chat-evidence", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	svc.UploadEvidence(response, request, userID)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("evidence upload = %d: %s", response.Code, response.Body.String())
+	}
+	var decoded struct {
+		EvidenceID string `json:"evidence_id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return response, decoded.EvidenceID
+}
+
+func chatAbuseReport(t *testing.T, svc *Service, reporterID, targetID, evidenceID string) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"target_id":%q,"category":"chat_abuse","details":"","evidence_id":%q}`, targetID, evidenceID)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/reports", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	svc.Report(response, request, reporterID)
+	return response
+}
+
+func upholdReport(t *testing.T, svc *Service, reviewerID, reportID string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/reviewer/reports/"+reportID+"/uphold", nil)
+	request.SetPathValue("id", reportID)
+	response := httptest.NewRecorder()
+	svc.Uphold(response, request, reviewerID)
+	return response
+}
+
+func TestChatAbuseReportRequiresEvidence(t *testing.T) {
+	svc := newTestSafety(t)
+	svc.Storage = &fakeEvidenceStorage{objects: map[string][]byte{}}
+	reporter := testutil.InsertUser(t, "reporter@example.com")
+	target := testutil.InsertUser(t, "target@example.com")
+	insertProfile(t, target, "Target")
+
+	if response := chatAbuseReport(t, svc, reporter, target, ""); response.Code != http.StatusBadRequest {
+		t.Fatalf("chat_abuse without evidence = %d, want 400", response.Code)
+	}
+	_, evidenceID := uploadEvidence(t, svc, reporter)
+	response := chatAbuseReport(t, svc, reporter, target, evidenceID)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("chat_abuse with evidence = %d: %s", response.Code, response.Body.String())
+	}
+	var evidenceKey string
+	if err := testutil.DB.QueryRow("SELECT evidence_key FROM reports WHERE target_id = $1", target).Scan(&evidenceKey); err != nil || evidenceKey == "" {
+		t.Fatalf("evidence_key = %q err=%v", evidenceKey, err)
+	}
+}
+
+func TestUpholdStrikeFlowWatchlistsThenBans(t *testing.T) {
+	svc := newTestSafety(t)
+	svc.Storage = &fakeEvidenceStorage{objects: map[string][]byte{}}
+	reviewer := insertReviewer(t)
+	reporter := testutil.InsertUser(t, "reporter@example.com")
+	reporter2 := testutil.InsertUser(t, "reporter2@example.com")
+	target := testutil.InsertUser(t, "target@example.com")
+	insertProfile(t, target, "Target")
+	identityFP := strings.Repeat("ab12", 16)
+	if _, err := testutil.DB.Exec(`
+		INSERT INTO identity_keys (user_id, encryption_public_key, signing_public_key, fingerprint)
+		VALUES ($1, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', $2)`,
+		target, identityFP); err != nil {
+		t.Fatalf("insert identity: %v", err)
+	}
+
+	_, evidence1 := uploadEvidence(t, svc, reporter)
+	first := chatAbuseReport(t, svc, reporter, target, evidence1)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first report = %d", first.Code)
+	}
+	var firstID string
+	if err := testutil.DB.QueryRow("SELECT id::text FROM reports WHERE target_id = $1 AND reporter_id = $2", target, reporter).Scan(&firstID); err != nil {
+		t.Fatal(err)
+	}
+	if response := upholdReport(t, svc, reviewer, firstID); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"upheld"`) {
+		t.Fatalf("uphold1 = %d: %s", response.Code, response.Body.String())
+	}
+	var watchlistedAt sql.NullTime
+	if err := testutil.DB.QueryRow("SELECT watchlisted_at FROM users WHERE id = $1", target).Scan(&watchlistedAt); err != nil || !watchlistedAt.Valid {
+		t.Fatalf("watchlisted_at invalid err=%v", err)
+	}
+	noticeReq := httptest.NewRequest(http.MethodGet, "/api/v1/account/safety-notice", nil)
+	notice := httptest.NewRecorder()
+	svc.Notice(notice, noticeReq, target)
+	if notice.Code != http.StatusOK || !strings.Contains(notice.Body.String(), `"watchlisted":true`) || !strings.Contains(notice.Body.String(), `"strikes":1`) {
+		t.Fatalf("notice = %d: %s", notice.Code, notice.Body.String())
+	}
+
+	_, evidence2 := uploadEvidence(t, svc, reporter2)
+	second := chatAbuseReport(t, svc, reporter2, target, evidence2)
+	if second.Code != http.StatusCreated {
+		t.Fatalf("second report = %d: %s", second.Code, second.Body.String())
+	}
+	var secondID string
+	if err := testutil.DB.QueryRow("SELECT id::text FROM reports WHERE target_id = $1 AND reporter_id = $2", target, reporter2).Scan(&secondID); err != nil {
+		t.Fatal(err)
+	}
+	if response := upholdReport(t, svc, reviewer, secondID); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"banned"`) {
+		t.Fatalf("uphold2 = %d: %s", response.Code, response.Body.String())
+	}
+	var banned, deleted bool
+	if err := testutil.DB.QueryRow("SELECT banned_at IS NOT NULL, deleted_at IS NOT NULL FROM users WHERE id = $1", target).Scan(&banned, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !banned || !deleted {
+		t.Fatalf("banned=%v deleted=%v, want both true", banned, deleted)
+	}
+	var identities, revoked int
+	_ = testutil.DB.QueryRow("SELECT count(*) FROM identity_keys WHERE user_id = $1", target).Scan(&identities)
+	_ = testutil.DB.QueryRow("SELECT count(*) FROM revoked_identity_fingerprints WHERE fingerprint = $1", identityFP).Scan(&revoked)
+	if identities != 0 || revoked != 1 {
+		t.Fatalf("identities=%d revoked=%d, want 0/1", identities, revoked)
 	}
 }

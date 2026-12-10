@@ -60,6 +60,8 @@ type matchRow struct {
 	MatchedAt    time.Time
 	HasInstagram bool
 	Revealed     bool
+	ChatState    string
+	ChatBy       sql.NullString
 }
 
 type matchListRow struct {
@@ -70,6 +72,8 @@ type matchListRow struct {
 	HasInstagram bool      `json:"has_instagram"`
 	Revealed     bool      `json:"revealed"`
 	PhotoURLs    []string  `json:"photo_urls"`
+	ChatState    string    `json:"chat_state"`
+	ChatBy       *string   `json:"chat_requested_by,omitempty"`
 }
 
 type matchListResponse struct {
@@ -84,6 +88,8 @@ type matchDetailResponse struct {
 	HasInstagram bool      `json:"has_instagram"`
 	Revealed     bool      `json:"revealed"`
 	PhotoURLs    []string  `json:"photo_urls"`
+	ChatState    string    `json:"chat_state"`
+	ChatBy       *string   `json:"chat_requested_by,omitempty"`
 }
 
 type instagramResponse struct {
@@ -282,6 +288,8 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 			HasInstagram: match.HasInstagram,
 			Revealed:     match.Revealed,
 			PhotoURLs:    photoURLs,
+			ChatState:    match.ChatState,
+			ChatBy:       nullStringPtr(match.ChatBy),
 		})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, matchListResponse{Matches: items})
@@ -334,6 +342,8 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		HasInstagram: match.HasInstagram,
 		Revealed:     match.Revealed,
 		PhotoURLs:    photoURLs,
+		ChatState:    match.ChatState,
+		ChatBy:       nullStringPtr(match.ChatBy),
 	})
 }
 
@@ -509,7 +519,7 @@ func (s *Service) Block(w http.ResponseWriter, r *http.Request, userID string) {
 const liveMatchesQuery = `
 SELECT m.id, CASE WHEN m.user_low = $1 THEN m.user_high ELSE m.user_low END,
 	p.display_name, m.matched_at, p.instagram_handle IS NOT NULL,
-	COALESCE(mr.revealed_at IS NOT NULL, false)
+	COALESCE(mr.revealed_at IS NOT NULL, false), m.chat_state, m.chat_requested_by
 FROM matches m
 JOIN profiles p ON p.user_id = CASE WHEN m.user_low = $1 THEN m.user_high ELSE m.user_low END
 JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
@@ -525,7 +535,7 @@ ORDER BY m.matched_at DESC, m.id`
 const detailMatchQuery = `
 SELECT m.id, CASE WHEN m.user_low = $2 THEN m.user_high ELSE m.user_low END,
 	p.display_name, m.matched_at, p.instagram_handle IS NOT NULL,
-	COALESCE(mr.revealed_at IS NOT NULL, false)
+	COALESCE(mr.revealed_at IS NOT NULL, false), m.chat_state, m.chat_requested_by
 FROM matches m
 JOIN profiles p ON p.user_id = CASE WHEN m.user_low = $2 THEN m.user_high ELSE m.user_low END
 JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
@@ -547,7 +557,8 @@ ORDER BY owner_id, display_order`
 func loadMatch(ctx context.Context, tx *sql.Tx, userID, matchID string) (matchRow, bool, error) {
 	var match matchRow
 	err := tx.QueryRowContext(ctx, detailMatchQuery, matchID, userID).Scan(
-		&match.MatchID, &match.OtherID, &match.DisplayName, &match.MatchedAt, &match.HasInstagram, &match.Revealed)
+		&match.MatchID, &match.OtherID, &match.DisplayName, &match.MatchedAt, &match.HasInstagram, &match.Revealed,
+		&match.ChatState, &match.ChatBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return matchRow{}, false, nil
 	}
@@ -563,7 +574,7 @@ func scanMatches(rows *sql.Rows) ([]matchRow, error) {
 	for rows.Next() {
 		var match matchRow
 		if err := rows.Scan(&match.MatchID, &match.OtherID, &match.DisplayName,
-			&match.MatchedAt, &match.HasInstagram, &match.Revealed); err != nil {
+			&match.MatchedAt, &match.HasInstagram, &match.Revealed, &match.ChatState, &match.ChatBy); err != nil {
 			return nil, err
 		}
 		matches = append(matches, match)
@@ -630,4 +641,11 @@ func validUUID(value string) bool {
 		}
 	}
 	return true
+}
+
+func nullStringPtr(value sql.NullString) *string {
+	if !value.Valid {
+		return nil
+	}
+	return &value.String
 }
