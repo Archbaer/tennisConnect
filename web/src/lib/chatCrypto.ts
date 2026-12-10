@@ -24,6 +24,9 @@ export type UnlockedIdentity = {
   identity: ChatIdentity;
   encryptionPrivate: CryptoKey;
   signingPrivate: CryptoKey;
+  // Private seed for local-history derivation (never persisted unlocked,
+  // never sent anywhere). Derived from the private JWKs at unlock time.
+  historySeed: string;
 };
 
 const DB_NAME = 'tennis-connect-chat';
@@ -117,6 +120,8 @@ export async function createIdentity(safeword: string): Promise<{
   recoveryCode: string;
   recoverySalt: Uint8Array;
   recoveryWrapped: Uint8Array;
+  wrapped: Uint8Array;
+  salt: Uint8Array;
 }> {
   const encPair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair;
   const signPair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
@@ -135,12 +140,33 @@ export async function createIdentity(safeword: string): Promise<{
   };
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const wrapped = await wrapPrivateKeys(safeword, salt, payload);
-  await idbPut(STORE_KEYS, 'me', { wrapped: b64encode(wrapped), salt: b64encode(salt), identity } satisfies StoredIdentity);
+  // Deliberately NOT persisted yet: the caller publishes the identity and
+  // uploads the recovery blob first, then calls persistIdentity(). A
+  // failed setup must not leave an orphan local identity behind (#43).
 
   const recoveryCode = b64encode(crypto.getRandomValues(new Uint8Array(16)));
   const recoverySalt = crypto.getRandomValues(new Uint8Array(16));
   const recoveryWrapped = await wrapPrivateKeys(recoveryCode, recoverySalt, payload);
-  return { identity, recoveryCode, recoverySalt, recoveryWrapped };
+  return { identity, recoveryCode, recoverySalt, recoveryWrapped, wrapped, salt };
+}
+
+// persistIdentity stores a previously generated wrapped identity locally.
+// Call ONLY after the server has accepted the public identity and the
+// recovery blob (see createIdentity).
+export async function persistIdentity(wrapped: Uint8Array, salt: Uint8Array, identity: ChatIdentity): Promise<void> {
+  await idbPut(STORE_KEYS, 'me', { wrapped: b64encode(wrapped), salt: b64encode(salt), identity } satisfies StoredIdentity);
+}
+
+// clearLocalIdentity removes any local identity (orphan cleanup when the
+// server has no matching identity for this device).
+export async function clearLocalIdentity(): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_KEYS, 'readwrite');
+    tx.objectStore(STORE_KEYS).delete('me');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 async function importUnlocked(payload: {
@@ -151,7 +177,28 @@ async function importUnlocked(payload: {
     crypto.subtle.importKey('jwk', payload.encryptionPrivateJwk, { name: 'X25519' }, false, ['deriveBits']),
     crypto.subtle.importKey('jwk', payload.signingPrivateJwk, { name: 'Ed25519' }, false, ['sign']),
   ]);
-  return { identity, encryptionPrivate, signingPrivate };
+  const historySeed = `${identity.fingerprint}:${payload.encryptionPrivateJwk.d ?? ''}:${payload.signingPrivateJwk.d ?? ''}`;
+  return { identity, encryptionPrivate, signingPrivate, historySeed };
+}
+
+// buildUnlocked constructs an in-memory identity from fresh keypairs
+// WITHOUT touching IndexedDB (used by tests and two-party simulations).
+export async function buildUnlocked(): Promise<UnlockedIdentity> {
+  const encPair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair;
+  const signPair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const [encPub, signPub] = await Promise.all([
+    crypto.subtle.exportKey('raw', encPair.publicKey),
+    crypto.subtle.exportKey('raw', signPair.publicKey),
+  ]);
+  const identity: ChatIdentity = {
+    encryptionPublicKey: b64encode(new Uint8Array(encPub)),
+    signingPublicKey: b64encode(new Uint8Array(signPub)),
+    fingerprint: await fingerprintOf(new Uint8Array(encPub), new Uint8Array(signPub)),
+  };
+  return importUnlocked({
+    encryptionPrivateJwk: await crypto.subtle.exportKey('jwk', encPair.privateKey),
+    signingPrivateJwk: await crypto.subtle.exportKey('jwk', signPair.privateKey),
+  }, identity);
 }
 
 // unlockIdentity unwraps the locally stored keys with the safeword.
@@ -172,15 +219,18 @@ export async function unlockWithRecovery(
   wrappedB64: string,
   saltB64: string,
   identity: ChatIdentity,
+  newSafeword: string,
 ): Promise<UnlockedIdentity> {
   const payload = await unwrapPrivateKeys<{ encryptionPrivateJwk: JsonWebKey; signingPrivateJwk: JsonWebKey }>(
     recoveryCode, b64decode(saltB64), b64decode(wrappedB64),
   );
-  const unlocked = await importUnlocked(payload, identity);
+  // Re-wrap under the user's safeword so the recovered device unlocks with
+  // the safeword afterwards; the recovery code stays a one-time bootstrap
+  // secret and never becomes the permanent local unlock secret (#48).
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const wrapped = await wrapPrivateKeys(recoveryCode, salt, payload);
+  const wrapped = await wrapPrivateKeys(newSafeword, salt, payload);
   await idbPut(STORE_KEYS, 'me', { wrapped: b64encode(wrapped), salt: b64encode(salt), identity } satisfies StoredIdentity);
-  return unlocked;
+  return importUnlocked(payload, identity);
 }
 
 // exportBackup produces a portable wrapped-identity file for transfer to
@@ -212,33 +262,38 @@ export async function localFingerprint(): Promise<string | null> {
   return stored?.identity.fingerprint ?? null;
 }
 
-// Conversation secret from ECDH with the partner's public key.
+// Conversation secret (raw bytes) from ECDH with the partner's public key.
+// Returned as bytes: it is HKDF input key material for per-message keys,
+// never used directly as a cipher key.
 async function conversationSecret(
   unlocked: UnlockedIdentity,
   partnerEncryptionPublicKeyB64: string,
   matchId: string,
-): Promise<CryptoKey> {
+): Promise<Uint8Array> {
   const partnerPub = await crypto.subtle.importKey(
     'raw', b64decode(partnerEncryptionPublicKeyB64) as BufferSource, { name: 'X25519' }, false, [],
   );
   const shared = await crypto.subtle.deriveBits(
     { name: 'X25519', public: partnerPub }, unlocked.encryptionPrivate, 256,
   );
-  const material = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode(matchId) },
+  const material = await crypto.subtle.importKey('raw', new Uint8Array(shared), 'HKDF', false, ['deriveBits']);
+  const derived = await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode(matchId), info: new TextEncoder().encode('chat-conversation-v1') },
     material,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
+    256,
   );
+  return new Uint8Array(derived);
 }
 
-async function directionKey(secret: CryptoKey, direction: 'send' | 'recv', counter: number): Promise<CryptoKey> {
-  const info = new TextEncoder().encode(`chat-${direction}-${counter}`);
+// Both parties derive the SAME per-message key from the shared secret and
+// sequence number. (Sender/recipient direction labels would derive
+// different keys and make every message undecryptable.)
+async function messageKey(secret: Uint8Array, counter: number): Promise<CryptoKey> {
+  const info = new TextEncoder().encode(`chat-msg-${counter}`);
+  const material = await crypto.subtle.importKey('raw', secret as BufferSource, 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: info as BufferSource },
-    secret,
+    material,
     { name: 'AES-GCM', length: 256 },
     false,
     ['encrypt', 'decrypt'],
@@ -280,7 +335,7 @@ export async function sealMessage(args: {
   text: string;
 }): Promise<{ ciphertext: Uint8Array; nonce: Uint8Array; frankSig: Uint8Array; clientTs: string }> {
   const secret = await conversationSecret(args.unlocked, args.partnerEncryptionPublicKey, args.matchId);
-  const key = await directionKey(secret, 'send', args.seq);
+  const key = await messageKey(secret, args.seq);
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const sealed = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: nonce as BufferSource },
@@ -304,7 +359,7 @@ export async function openMessage(args: {
   nonce: Uint8Array;
 }): Promise<string> {
   const secret = await conversationSecret(args.unlocked, args.partnerEncryptionPublicKey, args.matchId);
-  const key = await directionKey(secret, 'recv', args.seq);
+  const key = await messageKey(secret, args.seq);
   const opened = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: args.nonce as BufferSource },
     key,
@@ -374,10 +429,13 @@ export async function storeLocalMessage(unlocked: UnlockedIdentity, message: Loc
 }
 
 async function deriveHistoryKey(unlocked: UnlockedIdentity): Promise<CryptoKey> {
-  const jwk = await crypto.subtle.exportKey('jwk', unlocked.signingPrivate);
+  // Derived from PRIVATE key material (historySeed, set at unlock time).
+  // Never derive from public key material: anyone could recompute it.
+  const seed = unlocked.historySeed;
+  if (!seed) throw new Error('Chat identity is locked.');
   const material = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(jwk.x ?? ''),
+    new TextEncoder().encode(seed),
     'HKDF',
     false,
     ['deriveKey'],
