@@ -128,8 +128,8 @@ func Run() error {
 		return errors.New("could not configure database connection")
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(15)
-	db.SetMaxIdleConns(15)
+	db.SetMaxOpenConns(5)
+	db.SetMaxIdleConns(2)
 
 	pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelPing()
