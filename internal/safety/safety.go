@@ -510,6 +510,11 @@ func (s *Service) UploadEvidence(w http.ResponseWriter, r *http.Request, userID 
 		return
 	}
 	validated, err := photos.ValidateEvidenceImage(data, mediaType)
+	if errors.Is(err, photos.ErrImageBusy) {
+		w.Header().Set("Retry-After", "1")
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
 	if err != nil {
 		// Declared type is the multipart part type, not the outer one:
 		// retry with the sniffed type from the bytes themselves.

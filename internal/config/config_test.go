@@ -118,7 +118,6 @@ func TestLoadConfigRejectsInvalidAuthSettings(t *testing.T) {
 		{name: "EMAIL_HMAC_KEY", value: "bad"},
 		{name: "APP_BASE_URL", value: "javascript://example.com"},
 		{name: "APP_BASE_URL", value: "https://user:password@example.com"},
-		{name: "RESEND_API_KEY", value: ""},
 		{name: "EMAIL_FROM", value: "not-an-email"},
 		{name: "COOKIE_SECURE", value: "maybe"},
 		{name: "TRUST_PROXY_HEADERS", value: "maybe"},
@@ -173,49 +172,23 @@ func TestLoadConfigSecureDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadConfigS3Settings(t *testing.T) {
+func TestLoadConfigPhotoDir(t *testing.T) {
 	setValidConfigEnv(t)
+	t.Setenv("PHOTO_DIR", "")
 	cfg, err := Load()
 	if err != nil {
-		t.Fatalf("Load() without S3: %v", err)
+		t.Fatalf("Load() without PHOTO_DIR: %v", err)
 	}
-	if cfg.S3Bucket != "" || cfg.S3Region != "" {
-		t.Fatalf("unexpected S3 config: bucket %q region %q", cfg.S3Bucket, cfg.S3Region)
+	if cfg.PhotoDir != "" {
+		t.Fatalf("PhotoDir default = %q, want empty (storage default)", cfg.PhotoDir)
 	}
-
-	t.Setenv("S3_BUCKET", "tennisconnect-photos")
-	if _, err := Load(); err == nil {
-		t.Fatal("Load() accepted S3_BUCKET without AWS_REGION")
-	}
-
-	t.Setenv("AWS_REGION", "eu-west-2")
+	t.Setenv("PHOTO_DIR", "/data/photos/")
 	cfg, err = Load()
 	if err != nil {
-		t.Fatalf("Load() with S3: %v", err)
+		t.Fatalf("Load() with PHOTO_DIR: %v", err)
 	}
-	if cfg.S3Bucket != "tennisconnect-photos" || cfg.S3Region != "eu-west-2" {
-		t.Fatalf("S3 config = bucket %q region %q", cfg.S3Bucket, cfg.S3Region)
-	}
-}
-
-func TestLoadConfigModerationIsBothOrNeither(t *testing.T) {
-	setValidConfigEnv(t)
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load() without moderation: %v", err)
-	}
-
-	t.Setenv("SIGHTENGINE_API_USER", "user")
-	if _, err := Load(); err == nil {
-		t.Fatal("Load() accepted a moderation user without a secret")
-	}
-
-	t.Setenv("SIGHTENGINE_API_SECRET", "secret")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load() with moderation: %v", err)
-	}
-	if cfg.SightengineUser != "user" || cfg.SightengineSecret != "secret" {
-		t.Fatalf("moderation config = %q / %q", cfg.SightengineUser, cfg.SightengineSecret)
+	if cfg.PhotoDir != "/data/photos" {
+		t.Fatalf("PhotoDir = %q, want cleaned /data/photos", cfg.PhotoDir)
 	}
 }
 

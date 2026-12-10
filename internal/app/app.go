@@ -141,26 +141,15 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	photoSvc := &photos.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
-	if photoStore != nil {
-		photoSvc.Storage = photoStore
-	}
-	if cfg.SightengineUser != "" {
-		photoSvc.Moderator = moderation.New(cfg.SightengineUser, cfg.SightengineSecret)
-	}
+	photoSvc := &photos.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Storage: photoStore}
+	photoSvc.Moderator = moderation.Manual{}
 
 	locationSvc := &location.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
 	if cfg.MapboxAccessToken != "" {
 		locationSvc.Geocoder = location.NewMapbox(cfg.MapboxAccessToken)
 	}
-	discoverySvc := &discovery.Service{DB: db}
-	if photoStore != nil {
-		discoverySvc.Presigner = photoStore
-	}
-	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
-	if photoStore != nil {
-		matchSvc.Presigner = photoStore
-	}
+	discoverySvc := &discovery.Service{DB: db, Presigner: photoStore}
+	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Presigner: photoStore}
 
 	mailer := auth.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom)
 	authSvc := &auth.Service{
@@ -172,10 +161,7 @@ func Run() error {
 		TrustProxy:         cfg.TrustProxy,
 		SendMagicLink:      mailer,
 	}
-	safetySvc := &safety.Service{DB: db, AppBaseURL: cfg.AppBaseURL, HMACKey: cfg.EmailHMACKey}
-	if photoStore != nil {
-		safetySvc.Storage = photoStore
-	}
+	safetySvc := &safety.Service{DB: db, AppBaseURL: cfg.AppBaseURL, HMACKey: cfg.EmailHMACKey, Storage: photoStore}
 	chatSvc := &chat.Service{
 		DB:                 db,
 		AppBaseURL:         cfg.AppBaseURL,
@@ -196,6 +182,7 @@ func Run() error {
 		return err
 	}
 	mux := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, chatSvc, db.PingContext)
+	mux.Handle("GET /api/v1/photo-file", http.HandlerFunc(photoStore.ServeSigned))
 	if cfg.WebDir != "" {
 		mux.Handle("/", spaHandler(cfg.WebDir))
 	}

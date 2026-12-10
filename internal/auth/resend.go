@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -29,13 +30,25 @@ func newResendMailer(apiKey, from string) resendMailer {
 }
 
 // NewMailer returns a magic-link sender suitable for Service.SendMagicLink.
+// With no API key it logs the link instead of sending (staging/local only;
+// production must set RESEND_API_KEY — links in logs are credentials).
 func NewMailer(apiKey, from string) func(context.Context, string, string) error {
+	if apiKey == "" {
+		slog.Warn("RESEND_API_KEY not set: magic links will be logged, not emailed")
+		return func(_ context.Context, recipient, magicLink string) error {
+			slog.Warn("magic_link_logged_not_sent", "recipient", recipient, "link", magicLink)
+			return nil
+		}
+	}
 	return newResendMailer(apiKey, from).sendMagicLink
 }
 
 // NewNotificationMailer returns a plain-text notification sender for
 // account events such as chat requests.
 func NewNotificationMailer(apiKey, from string) func(context.Context, string) error {
+	if apiKey == "" {
+		return func(_ context.Context, _ string) error { return nil }
+	}
 	mailer := newResendMailer(apiKey, from)
 	return func(ctx context.Context, recipient string) error {
 		return mailer.send(ctx, recipient, "You have a chat request on Tennis Connect",

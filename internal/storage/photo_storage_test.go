@@ -2,40 +2,87 @@ package storage
 
 import (
 	"context"
-	"net/url"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"tennisconnect/internal/config"
 )
 
-func TestS3PresignGetIsShortLivedAndScoped(t *testing.T) {
-	client := s3.New(s3.Options{
-		Region:       "eu-west-2",
-		Credentials:  credentials.NewStaticCredentialsProvider("AKIAEXAMPLE", "secret", ""),
-		UsePathStyle: true,
+func newTestLocal(t *testing.T) *Local {
+	t.Helper()
+	store, err := New(context.Background(), config.Config{
+		PhotoDir:     t.TempDir(),
+		EmailHMACKey: make([]byte, 32),
 	})
-	store := newS3(client, "private-bucket")
-	rawURL, err := store.PresignGet(context.Background(), "photos/example-key", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return store
+}
+
+func TestLocalRoundTripAndSignedURL(t *testing.T) {
+	store := newTestLocal(t)
+	ctx := context.Background()
+	key := "photos/abc/sanitized.jpg"
+	if err := store.Put(ctx, key, []byte("jpeg-bytes")); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	data, err := store.Get(ctx, key)
+	if err != nil || string(data) != "jpeg-bytes" {
+		t.Fatalf("Get = %q, %v", data, err)
+	}
+	link, err := store.PresignGet(ctx, key, 5*time.Minute)
 	if err != nil {
 		t.Fatalf("PresignGet: %v", err)
 	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		t.Fatalf("parse presigned URL: %v", err)
+	if strings.Contains(link, t.TempDir()) {
+		t.Fatalf("signed URL leaks filesystem path: %q", link)
 	}
-	if parsed.Host != "s3.eu-west-2.amazonaws.com" || parsed.Path != "/private-bucket/photos/example-key" {
-		t.Fatalf("presigned URL = %q", rawURL)
+	rec := httptest.NewRecorder()
+	store.ServeSigned(rec, httptest.NewRequest(http.MethodGet, link, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "jpeg-bytes" {
+		t.Fatalf("serve signed = %d %q", rec.Code, rec.Body.String())
 	}
-	if got := parsed.Query().Get("X-Amz-Expires"); got != "300" {
-		t.Fatalf("X-Amz-Expires = %q, want 300", got)
+	if err := store.Delete(ctx, key); err != nil {
+		t.Fatalf("Delete: %v", err)
 	}
-	lower := strings.ToLower(rawURL)
-	for _, forbidden := range []string{"x-amz-acl", "public-read"} {
-		if strings.Contains(lower, forbidden) {
-			t.Fatalf("presigned URL contains %q", forbidden)
+}
+
+func TestLocalRejectsTraversalTamperAndExpiry(t *testing.T) {
+	store := newTestLocal(t)
+	ctx := context.Background()
+	for _, bad := range []string{"../escape", "photos/../../x", "/abs", `photos\win`, "photos//double"} {
+		if err := store.Put(ctx, bad, []byte("x")); err == nil {
+			t.Errorf("Put(%q) accepted", bad)
 		}
+	}
+	if err := store.Put(ctx, "photos/ok.jpg", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	// Tampered signature.
+	link, _ := store.PresignGet(ctx, "photos/ok.jpg", time.Minute)
+	tampered := strings.Replace(link, "s=", "s=A", 1)
+	rec := httptest.NewRecorder()
+	store.ServeSigned(rec, httptest.NewRequest(http.MethodGet, tampered, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("tampered signature = %d, want 403", rec.Code)
+	}
+	// Expired link.
+	expired, _ := store.PresignGet(ctx, "photos/ok.jpg", -time.Hour)
+	rec = httptest.NewRecorder()
+	store.ServeSigned(rec, httptest.NewRequest(http.MethodGet, expired, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expired link = %d, want 403", rec.Code)
+	}
+	// Key swapped under a valid signature for another key.
+	other, _ := store.PresignGet(ctx, "photos/other.jpg", time.Minute)
+	swapped := strings.Replace(other, "photos%2Fother.jpg", "photos%2Fok.jpg", 1)
+	rec = httptest.NewRecorder()
+	store.ServeSigned(rec, httptest.NewRequest(http.MethodGet, swapped, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("swapped key = %d, want 403", rec.Code)
 	}
 }
