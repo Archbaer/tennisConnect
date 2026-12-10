@@ -181,6 +181,16 @@ func (s *Service) VerifyMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
+	// Cumulative lockout (#61): 5 failures/hour is the hard ceiling
+	// regardless of minute windows; the per-minute cap below still applies.
+	if allowed, _, err := s.allowAttempt(ctx, "mfa-hour", reviewerID, 5, time.Hour); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	} else if !allowed {
+		w.Header().Set("Retry-After", "3600")
+		httpapi.WriteError(w, http.StatusTooManyRequests, "too many attempts; try again later")
+		return
+	}
 	if allowed, retry, err := s.allowAttempt(ctx, "mfa", reviewerID, 5, time.Minute); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
