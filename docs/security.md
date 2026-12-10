@@ -67,6 +67,43 @@ their five-minute lifetime.
 - A ban and a simultaneous report/decision are serialised by the report row
   lock and the session delete.
 
+## Chat (opt-in E2E)
+
+- Chat is **off by default** (`profiles.chat_enabled`) and opens per match only after
+  both members agree (`matches.chat_state`: none → requested → active | declined;
+  declined is terminal, socials flow unchanged). Every transition re-checks
+  membership, live accounts and blocks server-side under a row lock.
+- **Device-only keys (Option 1):** X25519 + Ed25519 keypairs are generated in the
+  browser; private keys exist only as safeword-wrapped (PBKDF2-HMAC-SHA256 ≥600k →
+  AES-GCM) blobs in that device's IndexedDB, or exported wrapped backup files.
+  The server stores **public keys and fingerprints only**. A recovery-code-wrapped
+  copy (ciphertext + salt) may be stored server-side for new-device recovery; the
+  recovery code and safeword never leave the client. Forgotten safeword + lost code
+  = local history unrecoverable; partners see an identity-changed warning.
+- **Blind relay:** messages are X25519-ECDH/HKDF-sealed AES-GCM envelopes, padded to
+  fixed size buckets (256 B–16 KB) so ciphertext length leaks at most a bucket.
+  The server stores envelopes until delivery-ack (7-day purge) and **franking
+  receipts for 90 days**: SHA-256(ciphertext) + the sender's Ed25519 signature over
+  hash‖match‖sender‖seq‖client_ts. A moderator can verify a reported message
+  cryptographically without the server ever holding plaintext.
+- **Known v1 limits (accepted, documented to users):** ECDH+HKDF chains, **not** the
+  Signal double ratchet — no per-message forward secrecy beyond per-message keys;
+  screenshot authenticity remains a human judgement corroborated by franking
+  metadata; metadata (participants, timing, IPs, sizes) is visible to the server;
+  local history lives in IndexedDB and can be evicted (consent doc warns; backup
+  export + `storage.persist()` mitigate). Unsupported browsers fall back to socials.
+- **Contact ban waiver:** contact-detail screening does not apply inside chat
+  (product decision 2026-12-09); profile/photo/OCR screening is unchanged. The
+  versioned consent document (`chat-v1`, receipt required to enable/accept) states
+  this and the screenshot/strike consequences.
+- **Evidence & strikes:** `chat_abuse` reports require screenshot evidence
+  (validated/re-encoded like photos, private `evidence/` objects, reviewer-presigned
+  URLs only). Reviewer uphold: strike 1 sets `users.watchlisted_at` (visible to the
+  holder via `/account/safety-notice` + banner); strike 2 bans **and** deletes the
+  account, revokes sessions, purges identity keys/envelopes/franking, and records
+  the fingerprint in `revoked_identity_fingerprints` (email HMAC already blocks
+  re-registration).
+
 ## Deletion and export
 
 - Deletion is immediate hiding plus a 30-day recovery boundary. Sign-in within
@@ -83,7 +120,9 @@ their five-minute lifetime.
 - The SvelteKit app is static, same-origin with the API, and uses `credentials:
   include`. Bootstrap CSS and Bootstrap Icons are installed locally; no CDN,
   Bootstrap JS or jQuery is loaded. It never reads or writes tokens, other players' private fields, or
-  session data in `localStorage`/`sessionStorage`.
+  session data in `localStorage`/`sessionStorage`. The single exception is chat:
+  safeword-wrapped identity keys and encrypted local history live in IndexedDB on
+  the user's own device (never `localStorage`, never uploaded in plaintext).
 - User content is rendered through Svelte text interpolation. There is no
   `{@html}` path for a profile, bio, report or message.
 - The Go static handler refuses non-GET/HEAD requests, dotfiles, `..` segments

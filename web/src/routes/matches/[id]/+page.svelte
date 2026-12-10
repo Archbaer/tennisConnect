@@ -3,10 +3,12 @@
   import { goto } from '$app/navigation';
   import { apiJSON, relativeDate, type Match } from '#lib/api';
   import Avatar from '#lib/Avatar.svelte';
+  import ChatPanel from '#lib/ChatPanel.svelte';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import SafetyDialog from '#lib/SafetyDialog.svelte';
 
   let match: Match | null = null;
+  let me = '';
   let matchID = '';
   let handle = '';
   let error = '';
@@ -17,7 +19,13 @@
   onMount(async () => {
     matchID = window.location.pathname.split('/').filter(Boolean).pop() ?? '';
     try {
-      match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
+      const own = await apiJSON<{ user_id: string }>('/api/v1/chat/identity/me');
+      me = own.user_id;
+    } catch {
+      // Chat panel surfaces setup/network problems itself.
+    }
+    try {
+match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
     } catch (problem) {
       error = problem instanceof Error ? problem.message : 'That match is unavailable.';
     } finally {
@@ -121,6 +129,8 @@
     {#if error}
       <p class="alert alert-danger" role="alert">{error}</p>
     {/if}
+
+    <ChatPanel bind:match {me} />
 
     <div class="sheet-card stack">
       <div class="d-flex align-items-center gap-2">

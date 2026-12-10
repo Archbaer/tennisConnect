@@ -84,15 +84,31 @@ Discovery excludes, server-side and in the same repeatable-read query: the viewe
 
 `POST /api/v1/blocks` `{target_id}` is idempotent and returns 204. Blocking hides the pair in both directions in discovery, closes the match for both members (the match list and detail 404), and revokes handle and photo access immediately.
 
+## Chat API
+
+Opt-in end-to-end encrypted 1:1 chat between matched players (default off; both members must agree). The server is a blind relay: it stores only ciphertext envelopes and Ed25519 franking signatures, never plaintext or private keys. Profile `chat_enabled` (own profile only) gates the feature; match payloads expose `chat_state` (`none|requested|active|declined`, declined is terminal → socials flow unchanged) and `chat_requested_by`.
+
+- `POST /api/v1/chat/consent` `{"version":"chat-v1"}` records agreement to the versioned chat document (agreement also required before enabling chat and before accepting a first request).
+- `POST /api/v1/chat/identity` `{"encryption_public_key","signing_public_key"}` (base64url raw X25519/Ed25519, 32 bytes each) publishes or rotates the caller's device identity; requires chat enabled + current consent. Returns the SHA-256 fingerprint.
+- `GET /api/v1/chat/identity/me` returns the caller's own `user_id`, `exists`, and — when published — public keys + fingerprint.
+- `GET /api/v1/chat/identity/{userId}` returns a matched partner's public keys + fingerprint; non-matches get 404.
+- `PUT /api/v1/chat/recovery` stores the caller's recovery-code-wrapped identity blob (`wrapped_key_b64`, `salt_b64`); `GET /api/v1/chat/recovery` returns the caller's own blob (the recovery code itself never reaches the server).
+- `POST /api/v1/matches/{id}/chat/request|accept|decline` drives the state machine under a row lock (member + live-account + block checks on every transition). Accept requires the accepter's chat setup complete. A request emails the other member (best-effort).
+- `POST /api/v1/chat/messages` `{"match_id","seq","client_ts","ciphertext_b64","nonce_b64","frank_sig_b64"}` stores one envelope (ciphertext ≤16 KB after client padding, 12-byte nonce, 64-byte Ed25519 franking signature over `SHA256(ciphertext)|match|sender|seq|client_ts`). The server derives the recipient, verifies state/membership and the signature, and stores a franking receipt (90 days) alongside the envelope (purged on ack or after 7 days).
+- `GET /api/v1/chat/messages?match_id=` lists undelivered envelopes for the caller; `POST /api/v1/chat/messages/ack` `{"ids":[...]}` deletes delivered ones.
+
+Contact-detail screening does **not** apply inside chat by product decision (2026-12-09) — profile/photo screening is unchanged. Chat-abuse reports use category `chat_abuse` and **require** screenshot evidence: `POST /api/v1/safety/chat-evidence` (multipart `evidence` image, ≤5 MB, validated/re-encoded like photos, stored private under `evidence/`, max 5/hour) returns `{"evidence_id"}`; the report then consumes it. Reviewer `POST /api/v1/reviewer/reports/{id}/uphold`: first proven report sets `users.watchlisted_at` (report status `upheld`); a second proven report bans **and** deletes the account, revokes sessions, purges identity keys/envelopes/franking, and blacklists the identity fingerprint (email HMAC already blocks re-registration). `GET /api/v1/account/safety-notice` returns `{"watchlisted","strikes"}` for the signed-in holder. Reviewer report reads include a 5-minute presigned `evidence_url` when evidence exists; franking verification lets a moderator confirm a reported message's signature/ciphertext hash without the server ever holding plaintext.
+
 ## Safety and account API
 
-Reports are the only player-facing safety input. `POST /api/v1/reports` accepts `{"target_id":"...","category":"fake_profile"|"inappropriate_photos"|"harassment"|"contact_details"|"underage"|"other","details":"optional, max 500"}` and returns `201 {"report_id","status":"open"}`. The reported player is hidden from the reporter's discovery list and detail immediately, and stays hidden after the report is dismissed. A second open report for the same pair returns 409. Self-reports and unknown, deleted, or banned targets are rejected. Each player may submit five reports per hour; excess requests return 429 with `Retry-After`. Reporter identity is never returned to the target or in the reviewer queue.
+Reports are the only player-facing safety input. `POST /api/v1/reports` accepts `{"target_id":"...","category":"fake_profile"|"inappropriate_photos"|"harassment"|"contact_details"|"underage"|"other"|"chat_abuse","details":"optional, max 500","evidence_id":"required for chat_abuse"}` and returns `201 {"report_id","status":"open"}`. The reported player is hidden from the reporter's discovery list and detail immediately, and stays hidden after the report is dismissed. A second open report for the same pair returns 409. Self-reports and unknown, deleted, or banned targets are rejected. Each player may submit five reports per hour; excess requests return 429 with `Retry-After`. Reporter identity is never returned to the target or in the reviewer queue.
 
 A report carries a 72-hour review due time. The queue is reviewer-only:
 
-- `GET /api/v1/reviewer/reports?status=open|dismissed|banned|all` returns at most 100 reports, oldest due first, with target display name, category, details, status and an `overdue` boolean.
-- `GET /api/v1/reviewer/reports/{id}` returns one report.
+- `GET /api/v1/reviewer/reports?status=open|upheld|dismissed|banned|all` returns at most 100 reports, oldest due first, with target display name, category, details, status, an `overdue` boolean, and `evidence_url` when the report carries screenshot evidence.
+- `GET /api/v1/reviewer/reports/{id}` returns one report (with `evidence_url` when present).
 - `POST /api/v1/reviewer/reports/{id}/dismiss` closes the report.
+- `POST /api/v1/reviewer/reports/{id}/uphold` proves the report: first strike watchlists the target (visible to them); a second proven report bans and deletes the account and purges chat identity/data (see Chat API).
 - `POST /api/v1/reviewer/reports/{id}/ban` permanently bans the target, revokes every session, and closes the report.
 
 Reviews are append-only in `report_events`. A reviewed report cannot be reviewed again (409).
