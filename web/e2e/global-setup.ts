@@ -14,21 +14,31 @@ function tokenPair(name: string) {
   return { name, token, hash: createHash('sha256').update(token).digest('hex') };
 }
 
+export type E2ETokens = {
+  player: string;
+  banned: string;
+  reviewer: string;
+  opponent: string;
+};
+
 export default function seed(): void {
   const player = tokenPair('player');
   const banned = tokenPair('banned');
   const reviewer = tokenPair('reviewer');
+  const opponent = tokenPair('opponent');
   const sql = readFileSync(seedPath, 'utf8')
     .replaceAll('{{PLAYER_HASH}}', player.hash)
     .replaceAll('{{BANNED_HASH}}', banned.hash)
-    .replaceAll('{{REVIEWER_HASH}}', reviewer.hash);
+    .replaceAll('{{REVIEWER_HASH}}', reviewer.hash)
+    .replaceAll('{{OPPONENT_HASH}}', opponent.hash);
 
   writeFileSync(
     statePath,
     JSON.stringify({
       player: player.token,
       banned: banned.token,
-      reviewer: reviewer.token
+      reviewer: reviewer.token,
+      opponent: opponent.token
     }),
     { mode: 0o600 }
   );
