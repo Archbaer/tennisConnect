@@ -470,6 +470,10 @@ type envelopeInput struct {
 	Ciphertext string `json:"ciphertext_b64"`
 	Nonce      string `json:"nonce_b64"`
 	FrankSig   string `json:"frank_sig_b64"`
+	// Ratchet header (optional during rollout from v1).
+	HeaderDHpub string `json:"header_dh_pub"`
+	HeaderPN    *int   `json:"header_pn"`
+	HeaderOPKID *int64 `json:"header_opk_id"`
 }
 
 func frankMessage(matchID, senderID string, seq int64, clientTS string, ciphertextHash []byte) []byte {
@@ -482,6 +486,16 @@ func frankMessage(matchID, senderID string, seq int64, clientTS string, cipherte
 	payload = append(payload, strconv.FormatInt(seq, 10)...)
 	payload = append(payload, '|')
 	payload = append(payload, clientTS...)
+	return payload
+}
+
+// frankMessageV2 binds the ratchet header into the signed payload.
+func frankMessageV2(matchID, senderID string, seq int64, clientTS string, ciphertextHash []byte, dhPub string, pn int) []byte {
+	payload := frankMessage(matchID, senderID, seq, clientTS, ciphertextHash)
+	payload = append(payload, '|')
+	payload = append(payload, dhPub...)
+	payload = append(payload, '|')
+	payload = append(payload, strconv.Itoa(pn)...)
 	return payload
 }
 
@@ -546,16 +560,42 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 	hash := sha256.Sum256(ciphertext)
-	if !ed25519.Verify(ed25519.PublicKey(signPub),
-		frankMessage(input.MatchID, userID, input.Seq, input.ClientTS, hash[:]), sig) {
+	hasHeader := input.HeaderDHpub != ""
+	verifyPayload := frankMessage(input.MatchID, userID, input.Seq, input.ClientTS, hash[:])
+	if hasHeader {
+		pn := 0
+		if input.HeaderPN != nil {
+			pn = *input.HeaderPN
+		}
+		if pn < 0 || pn > 100000 {
+			httpapi.WriteError(w, http.StatusBadRequest, "invalid envelope")
+			return
+		}
+		verifyPayload = frankMessageV2(input.MatchID, userID, input.Seq, input.ClientTS, hash[:], input.HeaderDHpub, pn)
+	}
+	if !ed25519.Verify(ed25519.PublicKey(signPub), verifyPayload, sig) {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid envelope signature")
 		return
 	}
 	var id string
+	var headerDH any
+	var headerPN any
+	var headerOPK any
+	if hasHeader {
+		headerDH = input.HeaderDHpub
+		pn := 0
+		if input.HeaderPN != nil {
+			pn = *input.HeaderPN
+		}
+		headerPN = pn
+		if input.HeaderOPKID != nil {
+			headerOPK = *input.HeaderOPKID
+		}
+	}
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO chat_envelopes (match_id, sender_id, recipient_id, seq, client_ts, ciphertext, nonce, frank_sig, ciphertext_hash)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		input.MatchID, userID, row.otherID, input.Seq, clientTS, ciphertext, nonce, sig, hash[:]).Scan(&id)
+		INSERT INTO chat_envelopes (match_id, sender_id, recipient_id, seq, client_ts, ciphertext, nonce, frank_sig, ciphertext_hash, header_dh_pub, header_pn, header_opk_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+		input.MatchID, userID, row.otherID, input.Seq, clientTS, ciphertext, nonce, sig, hash[:], headerDH, headerPN, headerOPK).Scan(&id)
 	if err != nil {
 		if strings.Contains(err.Error(), "unique") || strings.Contains(err.Error(), "duplicate") {
 			httpapi.WriteError(w, http.StatusConflict, "message already sent")
@@ -580,15 +620,18 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 }
 
 type envelopeItem struct {
-	ID         string `json:"id"`
-	MatchID    string `json:"match_id"`
-	SenderID   string `json:"sender_id"`
-	Seq        int64  `json:"seq"`
-	ClientTS   string `json:"client_ts"`
-	Ciphertext string `json:"ciphertext_b64"`
-	Nonce      string `json:"nonce_b64"`
-	FrankSig   string `json:"frank_sig_b64"`
-	CreatedAt  string `json:"created_at"`
+	ID          string `json:"id"`
+	MatchID     string `json:"match_id"`
+	SenderID    string `json:"sender_id"`
+	Seq         int64  `json:"seq"`
+	ClientTS    string `json:"client_ts"`
+	Ciphertext  string `json:"ciphertext_b64"`
+	Nonce       string `json:"nonce_b64"`
+	FrankSig    string `json:"frank_sig_b64"`
+	CreatedAt   string `json:"created_at"`
+	HeaderDHPub string `json:"header_dh_pub,omitempty"`
+	HeaderPN    *int   `json:"header_pn,omitempty"`
+	HeaderOPKID *int64 `json:"header_opk_id,omitempty"`
 }
 
 // List serves GET /api/v1/chat/messages?match_id=. Returns undelivered
@@ -618,7 +661,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, match_id, sender_id, seq, client_ts, ciphertext, nonce, frank_sig, created_at
+		SELECT id, match_id, sender_id, seq, client_ts, ciphertext, nonce, frank_sig, created_at, header_dh_pub, header_pn, header_opk_id
 		FROM chat_envelopes WHERE match_id = $1 AND recipient_id = $2
 		ORDER BY created_at, id`, matchID, userID)
 	if err != nil {
@@ -631,10 +674,24 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		var item envelopeItem
 		var ct, nonce, sig []byte
 		var clientTS, created time.Time
+		var headerDH sql.NullString
+		var headerPN sql.NullInt64
+		var headerOPK sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.MatchID, &item.SenderID, &item.Seq,
-			&clientTS, &ct, &nonce, &sig, &created); err != nil {
+			&clientTS, &ct, &nonce, &sig, &created, &headerDH, &headerPN, &headerOPK); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
+		}
+		if headerDH.Valid {
+			item.HeaderDHPub = headerDH.String
+		}
+		if headerPN.Valid {
+			pn := int(headerPN.Int64)
+			item.HeaderPN = &pn
+		}
+		if headerOPK.Valid {
+			opk := headerOPK.Int64
+			item.HeaderOPKID = &opk
 		}
 		item.ClientTS = clientTS.UTC().Format(time.RFC3339Nano)
 		item.CreatedAt = created.UTC().Format(time.RFC3339Nano)
@@ -694,4 +751,167 @@ func (s *Service) CleanupExpired(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx,
 		"DELETE FROM chat_franking WHERE created_at < now() - make_interval(days => $1)", frankingTTLDays)
 	return err
+}
+
+// ---- prekey bundles (#52) ----
+
+const maxOneTimePrekeys = 100
+
+type bundleInput struct {
+	SignedPrekey struct {
+		PublicKey string `json:"public_key"`
+		Signature string `json:"signature"`
+	} `json:"signed_prekey"`
+	OneTimePrekeys []string `json:"one_time_prekeys"`
+}
+
+type bundleResponse struct {
+	UserID                string `json:"user_id"`
+	EncryptionPublicKey   string `json:"encryption_public_key"`
+	SignedPrekeyPublicKey string `json:"signed_prekey_public_key,omitempty"`
+	SignedPrekeySignature string `json:"signed_prekey_signature,omitempty"`
+	OneTimePrekey         *struct {
+		ID        int64  `json:"id"`
+		PublicKey string `json:"public_key"`
+	} `json:"one_time_prekey,omitempty"`
+	Reduced bool `json:"reduced"`
+}
+
+// PutBundle stores/replaces the caller's signed prekey and tops up
+// one-time prekeys (unconsumed inventory capped at 100).
+func (s *Service) PutBundle(w http.ResponseWriter, r *http.Request, userID string) {
+	httpapi.PreventCaching(w)
+	if !httpapi.OriginAllowed(r, s.AppBaseURL) {
+		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var input bundleInput
+	if !httpapi.DecodeJSONLimit(w, r, &input, 64*1024) {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	spk, err := decodeB64(input.SignedPrekey.PublicKey)
+	sig, errSig := decodeB64(input.SignedPrekey.Signature)
+	if err != nil || errSig != nil || len(spk) != 32 || len(sig) != ed25519.SignatureSize {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid signed prekey")
+		return
+	}
+	if len(input.OneTimePrekeys) > maxOneTimePrekeys {
+		httpapi.WriteError(w, http.StatusBadRequest, "too many one-time prekeys")
+		return
+	}
+	decoded := make([]string, 0, len(input.OneTimePrekeys))
+	for _, value := range input.OneTimePrekeys {
+		raw, err := decodeB64(value)
+		if err != nil || len(raw) != 32 {
+			httpapi.WriteError(w, http.StatusBadRequest, "invalid one-time prekey")
+			return
+		}
+		decoded = append(decoded, value)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
+	defer cancel()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO chat_signed_prekeys (user_id, public_key, signature, key_id)
+		VALUES ($1, $2, $3, 1)
+		ON CONFLICT (user_id) DO UPDATE SET
+			public_key = EXCLUDED.public_key, signature = EXCLUDED.signature,
+			key_id = chat_signed_prekeys.key_id + 1, updated_at = now()`,
+		userID, input.SignedPrekey.PublicKey, input.SignedPrekey.Signature); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	var unconsumed int
+	if err := tx.QueryRowContext(ctx,
+		"SELECT count(*) FROM chat_one_time_prekeys WHERE user_id = $1 AND consumed_at IS NULL", userID).Scan(&unconsumed); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	room := maxOneTimePrekeys - unconsumed
+	for i, value := range decoded {
+		if i >= room {
+			break
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO chat_one_time_prekeys (user_id, public_key) VALUES ($1, $2)", userID, value); err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GetBundle serves GET /api/v1/chat/bundle/{userId}: matched-pair gated.
+// Atomically consumes one one-time prekey; reduced=true when none remain.
+func (s *Service) GetBundle(w http.ResponseWriter, r *http.Request, userID string) {
+	httpapi.PreventCaching(w)
+	targetID := strings.ToLower(r.PathValue("userId"))
+	if !validUUID(targetID) {
+		httpapi.WriteError(w, http.StatusNotFound, "player not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
+	defer cancel()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	defer tx.Rollback()
+	var encPub string
+	err = tx.QueryRowContext(ctx, `
+		SELECT i.encryption_public_key FROM identity_keys i
+		WHERE i.user_id = $1 AND EXISTS (
+			SELECT 1 FROM matches m
+			WHERE (m.user_low = $2 AND m.user_high = $1) OR (m.user_low = $1 AND m.user_high = $2))`,
+		targetID, userID).Scan(&encPub)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpapi.WriteError(w, http.StatusNotFound, "player not found")
+		return
+	}
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	var spkPub, spkSig sql.NullString
+	_ = tx.QueryRowContext(ctx,
+		"SELECT public_key, signature FROM chat_signed_prekeys WHERE user_id = $1", targetID).Scan(&spkPub, &spkSig)
+	var opkID sql.NullInt64
+	var opkPub sql.NullString
+	err = tx.QueryRowContext(ctx, `
+		UPDATE chat_one_time_prekeys SET consumed_at = now()
+		WHERE id = (SELECT id FROM chat_one_time_prekeys
+			WHERE user_id = $1 AND consumed_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING id, public_key`, targetID).Scan(&opkID, &opkPub)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	response := bundleResponse{UserID: targetID, EncryptionPublicKey: encPub, Reduced: true}
+	if spkPub.Valid {
+		response.SignedPrekeyPublicKey = spkPub.String
+		response.SignedPrekeySignature = spkSig.String
+	}
+	if opkID.Valid {
+		response.OneTimePrekey = &struct {
+			ID        int64  `json:"id"`
+			PublicKey string `json:"public_key"`
+		}{ID: opkID.Int64, PublicKey: opkPub.String}
+		response.Reduced = false
+	}
+	httpapi.WriteJSON(w, http.StatusOK, response)
 }

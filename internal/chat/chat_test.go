@@ -300,3 +300,78 @@ func TestChatCleanupPurgesOldEnvelopesAndFranking(t *testing.T) {
 		t.Fatalf("after cleanup envelopes=%d franking=%d, want 0/0", envelopes, franking)
 	}
 }
+
+func b64repeat(b byte, n int) string {
+	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, n))
+}
+
+func TestBundlePublishConsumeAndReduced(t *testing.T) {
+	svc := newTestChat(t)
+	a := insertChatUser(t, "a@example.com", true)
+	b := insertChatUser(t, "b@example.com", true)
+	matchID := insertMatch(t, a, b)
+	_ = matchID
+	// A needs a published identity for bundle gating on B's fetch.
+	addConsent(t, a)
+	addConsent(t, b)
+	setupIdentity(t, svc, a)
+	setupIdentity(t, svc, b)
+
+	putBody := fmt.Sprintf(`{"signed_prekey":{"public_key":%q,"signature":%q},"one_time_prekeys":[%q,%q]}`,
+		b64repeat(5, 32), b64repeat(6, 64), b64repeat(7, 32), b64repeat(8, 32))
+	if response := chatCall(svc.PutBundle, b, http.MethodPut, "/api/v1/chat/prekeys", putBody); response.Code != http.StatusNoContent {
+		t.Fatalf("put bundle = %d: %s", response.Code, response.Body.String())
+	}
+
+	for i := 0; i < 2; i++ {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/chat/bundle/"+b, nil)
+		request.SetPathValue("userId", b)
+		response := httptest.NewRecorder()
+		svc.GetBundle(response, request, a)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reduced":false`) {
+			t.Fatalf("get bundle %d = %d: %s", i, response.Code, response.Body.String())
+		}
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/chat/bundle/"+b, nil)
+	request.SetPathValue("userId", b)
+	response := httptest.NewRecorder()
+	svc.GetBundle(response, request, a)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reduced":true`) {
+		t.Fatalf("exhausted bundle = %d: %s", response.Code, response.Body.String())
+	}
+	// Non-matched user cannot fetch.
+	c := insertChatUser(t, "c@example.com", true)
+	stranger := httptest.NewRequest(http.MethodGet, "/api/v1/chat/bundle/"+b, nil)
+	stranger.SetPathValue("userId", b)
+	strangerResp := httptest.NewRecorder()
+	svc.GetBundle(strangerResp, stranger, c)
+	if strangerResp.Code != http.StatusNotFound {
+		t.Fatalf("non-match bundle fetch = %d, want 404", strangerResp.Code)
+	}
+}
+
+func TestSendAcceptsRatchetHeaderAndVerifiesV2Franking(t *testing.T) {
+	svc := newTestChat(t)
+	matchID, a, b, signPriv := activeChat(t, svc)
+	_ = b
+	hash := sha256.Sum256([]byte("ratchet-ciphertext"))
+	payload := frankMessageV2(matchID, a, 0, "2026-12-10T00:00:00Z", hash[:], b64repeat(9, 32), 0)
+	sig := ed25519.Sign(signPriv, payload)
+	body := fmt.Sprintf(`{"match_id":%q,"seq":0,"client_ts":"2026-12-10T00:00:00Z","ciphertext_b64":%q,"nonce_b64":%q,"frank_sig_b64":%q,"header_dh_pub":%q,"header_pn":0}`,
+		matchID,
+		base64.RawURLEncoding.EncodeToString([]byte("ratchet-ciphertext")),
+		base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 12)),
+		base64.RawURLEncoding.EncodeToString(sig),
+		b64repeat(9, 32))
+	if response := chatCall(svc.Send, a, http.MethodPost, "/api/v1/chat/messages", body); response.Code != http.StatusCreated {
+		t.Fatalf("send with header = %d: %s", response.Code, response.Body.String())
+	}
+	var dhPub string
+	var pn int
+	if err := testutil.DB.QueryRow("SELECT header_dh_pub, header_pn FROM chat_envelopes WHERE match_id = $1", matchID).Scan(&dhPub, &pn); err != nil {
+		t.Fatal(err)
+	}
+	if dhPub == "" || pn != 0 {
+		t.Fatalf("stored header dh=%q pn=%d", dhPub, pn)
+	}
+}

@@ -80,6 +80,8 @@ func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *locati
 	mux.Handle("POST /api/v1/chat/identity", authSvc.RequireUser(chatSvc.PublishIdentity))
 	mux.Handle("GET /api/v1/chat/identity/me", authSvc.RequireUser(chatSvc.OwnIdentity))
 	mux.Handle("GET /api/v1/chat/identity/{userId}", authSvc.RequireUser(chatSvc.GetIdentity))
+	mux.Handle("PUT /api/v1/chat/prekeys", authSvc.RequireUser(chatSvc.PutBundle))
+	mux.Handle("GET /api/v1/chat/bundle/{userId}", authSvc.RequireUser(chatSvc.GetBundle))
 	mux.Handle("POST /api/v1/chat/consent", authSvc.RequireUser(chatSvc.Consent))
 	mux.Handle("PUT /api/v1/chat/recovery", authSvc.RequireUser(chatSvc.PutRecovery))
 	mux.Handle("GET /api/v1/chat/recovery", authSvc.RequireUser(chatSvc.GetRecovery))
