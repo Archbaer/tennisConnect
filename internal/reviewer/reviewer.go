@@ -146,6 +146,18 @@ func (s *Service) RequestLink(w http.ResponseWriter, r *http.Request) {
 	err = s.DB.QueryRowContext(ctx, "SELECT id FROM reviewers WHERE email_lookup_hmac = $1",
 		auth.EmailLookupHMAC(email, s.EmailHMACKey)).Scan(&reviewerID)
 	if errors.Is(err, sql.ErrNoRows) {
+		// Equalize timing with the known-address path (#62): mint a token
+		// pair and perform a comparable dummy write (rate-limit table, no
+		// FK) so unknown vs known is not distinguished by insert-vs-nothing.
+		// The provider HTTP call on the known path still dominates; full
+		// equalization would require sending mail to unknown addresses.
+		if pair, pairErr := newTokenPair(); pairErr == nil {
+			_, _ = s.DB.ExecContext(ctx, `
+				INSERT INTO reviewer_rate_limits (key_hash, window_start, attempts)
+				VALUES ($1, $2, 1)
+				ON CONFLICT (key_hash, window_start)
+				DO UPDATE SET attempts = reviewer_rate_limits.attempts + 1`, pair.hash[:], time.Now().UTC().Truncate(time.Hour))
+		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]string{"message": "check your email"})
 		return
 	}
