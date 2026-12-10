@@ -287,12 +287,12 @@ func (s *Service) GetRecovery(w http.ResponseWriter, r *http.Request, userID str
 }
 
 type matchChatRow struct {
-	low, high    string
-	state        string
-	requestedBy  sql.NullString
-	otherLive    bool
-	otherID      string
-	blocked      bool
+	low, high   string
+	state       string
+	requestedBy sql.NullString
+	otherLive   bool
+	otherID     string
+	blocked     bool
 }
 
 // loadMatchChat locks the match row and computes the shared predicates.
@@ -326,8 +326,6 @@ func loadMatchChat(ctx context.Context, tx *sql.Tx, matchID, userID string, lock
 	}
 	return row, true, nil
 }
-
-func (row matchChatRow) member(userID string) bool { return userID == row.low || userID == row.high }
 
 // chatReady reports whether userID has chat enabled, a current consent
 // receipt, and a published identity.
