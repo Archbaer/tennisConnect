@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { tick } from 'svelte';
   import { apiJSON, type Profile } from '#lib/api';
   import { showToast } from '#lib/toasts';
@@ -73,7 +74,7 @@
       <h2 id="matching-title" class="mb-0" tabindex="-1" bind:this={heading}>Who you'd like to meet</h2>
     </div>
     <button class="icon-button dark" type="button" onclick={close} aria-label="Close">
-      <i class="bi bi-x-lg" aria-hidden="true"></i>
+      <Icon name="x-lg" />
     </button>
   </div>
 

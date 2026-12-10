@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { dismissToast, TOAST_DURATION_MS, type Toast } from '#lib/toasts';
 
@@ -39,11 +40,11 @@
 
 <div class="toast-item" role="group" onmouseenter={pause} onmouseleave={schedule} onfocusin={onFocusIn} onfocusout={onFocusOut}>
   <p class="toast-message" aria-hidden={toast.announce ? undefined : 'true'}>
-    <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+    <Icon name="check-circle-fill" />
     <span>{toast.message}</span>
   </p>
   <button class="toast-close" type="button" aria-label="Dismiss notification" onclick={() => dismissToast(toast.id)}>
-    <i class="bi bi-x-lg" aria-hidden="true"></i>
+    <Icon name="x-lg" />
   </button>
 </div>
 
@@ -91,11 +92,6 @@
     line-height: 1.3;
   }
 
-  .toast-message i {
-    flex: 0 0 auto;
-    color: var(--success);
-    font-size: 1rem;
-  }
 
   .toast-close {
     flex: 0 0 auto;

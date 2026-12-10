@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { apiJSON, formatDate, type Match, type Profile } from '#lib/api';
   import Avatar from '#lib/Avatar.svelte';
@@ -136,7 +137,7 @@
         Scores, venues, results and court hours are illustrative. Opponents, dates, matches and play
         windows come from your account.
       </p>
-      <a class="btn btn-primary btn-sm" href="/discover"><i class="bi bi-search" aria-hidden="true"></i> Find a match</a>
+      <a class="btn btn-primary btn-sm" href="/discover"><Icon name="search" /> Find a match</a>
     </div>
 
     <section class="kpi-strip" aria-label="Key metrics">
@@ -146,9 +147,9 @@
           <p class="kpi-value">{kpi.value}{#if kpi.unit}<span class="kpi-unit">{kpi.unit}</span>{/if}</p>
           <p class="kpi-delta" class:up={kpi.direction === 'up'} class:down={kpi.direction === 'down'}>
             {#if kpi.direction === 'up'}
-              <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+              <Icon name="arrow-up-right" />
             {:else if kpi.direction === 'down'}
-              <i class="bi bi-arrow-down-right" aria-hidden="true"></i>
+              <Icon name="arrow-down-right" />
             {/if}
             <span>{kpi.delta}</span>
           </p>
@@ -308,7 +309,7 @@
         <div class="table-controls">
           <label class="control-search">
             <span class="visually-hidden">Search recent matches</span>
-            <i class="bi bi-search" aria-hidden="true"></i>
+            <Icon name="search" />
             <input type="search" placeholder="Search" bind:value={query} />
           </label>
           <label>
@@ -320,7 +321,7 @@
             </select>
           </label>
           <button class="btn btn-outline-secondary btn-sm" type="button" onclick={exportCsv}>
-            <i class="bi bi-download" aria-hidden="true"></i> Export
+            <Icon name="download" /> Export
           </button>
         </div>
       </div>
@@ -360,7 +361,7 @@
                 <td data-label="Updated">{formatDate(match.playedAt)}</td>
                 <td data-label="Actions">
                   <a class="row-action" href={`/matches/${match.matchId}`} aria-label={`Actions for ${match.opponent}`}>
-                    <i class="bi bi-three-dots" aria-hidden="true"></i>
+                    <Icon name="three-dots" />
                   </a>
                 </td>
               </tr>

@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount, type Snippet } from 'svelte';
 
   let {
@@ -32,7 +33,7 @@
       {#if icon}<i class="bi {icon}" aria-hidden="true"></i>{/if}
       {label}
     </svelte:element>
-    <i class="bi bi-chevron-down disclosure-chevron" aria-hidden="true"></i>
+    <Icon name="chevron-down" class="disclosure-chevron" />
   </summary>
   <div class="disclosure-body">
     {@render children()}

@@ -1,4 +1,5 @@
 <script lang="ts">
+import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { apiJSON } from '#lib/api';
@@ -54,7 +55,7 @@
 <section class="hero page">
   <div class="hero-grid">
     <div class="hero-copy">
-      <span class="chip optic mb-3"><i class="bi bi-geo-alt me-1" aria-hidden="true"></i> UK · Adults only</span>
+      <span class="chip optic mb-3"><Icon name="geo-alt" class="me-1" /> UK · Adults only</span>
       <h1>Find a real game,<br />not a group chat.</h1>
       <p class="lede">
         Meet compatible adult tennis players near you. Every photo is checked before anyone sees it.
@@ -62,7 +63,7 @@
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-lg" href="#sign-in">
-          <i class="bi bi-arrow-right" aria-hidden="true"></i> Find players
+          <Icon name="arrow-right" /> Find players
         </a>
         <a class="btn btn-outline-secondary btn-lg" href="#how">How safety works</a>
       </div>
@@ -388,11 +389,6 @@
     height: 7px;
   }
 
-  .preview-segments i {
-    flex: 1;
-    border-radius: 999px;
-    background: var(--tracker-track);
-  }
 
   .preview-segments i.on {
     background: linear-gradient(90deg, var(--tracker-from), var(--tracker-to));

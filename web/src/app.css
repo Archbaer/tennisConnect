@@ -725,11 +725,11 @@ button:disabled,
   opacity: 0.72;
 }
 
-.chip:has(i)::before {
+.chip:has(.bi-icon)::before {
   display: none;
 }
 
-.chip .bi {
+.chip .bi-icon {
   font-size: 0.9em;
 }
 
@@ -1899,7 +1899,7 @@ html[data-bs-theme='dark'] .sidebar-nav a.active {
 }
 
 html[data-bs-theme='dark'] .tab-bar a.active,
-html[data-bs-theme='dark'] .tab-bar a.active i {
+html[data-bs-theme='dark'] .tab-bar a.active .bi-icon {
   color: var(--court-light);
 }
 
@@ -1938,4 +1938,44 @@ html[data-bs-theme='dark'] .btn-outline-danger {
 
 html[data-bs-theme='dark'] .icon-button.dark {
   color: var(--court-light);
+}
+
+/* Inline SVG icons (replaces bootstrap-icons font). */
+.bi-icon {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	vertical-align: -0.125em;
+	flex: none;
+}
+
+/* Icon placement rules formerly scoped beside <i class="bi ..."> usages;
+   global because icons are now child-component SVGs. */
+.toast-message .bi-icon {
+  flex: 0 0 auto;
+  color: var(--success);
+  font-size: 1rem;
+}
+.sidebar-nav a.active .bi-icon {
+  color: var(--ball);
+}
+.preview-segments .bi-icon {
+  flex: 1;
+  border-radius: 999px;
+  background: var(--tracker-track);
+}
+.match-icon {
+  color: var(--success);
+}
+.settings-chevron {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+@media (max-width: 767px) {
+  .tab-bar a .bi-icon {
+    font-size: 1.25rem;
+  }
+  .tab-bar a.active .bi-icon {
+    color: var(--court);
+  }
 }
