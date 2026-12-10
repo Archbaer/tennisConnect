@@ -293,7 +293,6 @@ type matchChatRow struct {
 	otherLive    bool
 	otherID      string
 	blocked      bool
-	requesterSet bool
 }
 
 // loadMatchChat locks the match row and computes the shared predicates.
