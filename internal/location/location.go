@@ -5,6 +5,7 @@ package location
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,9 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if !s.allowLocationWrite(ctx, w, userID) {
+		return
+	}
 
 	var point Point
 	var label string
@@ -135,9 +139,11 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 
+	// Snap stored points to a coarse (~1 mile) grid before persisting so
+	// distance probes cannot trilaterate exact home coordinates (#60).
 	_, err = s.DB.ExecContext(ctx, `
 		INSERT INTO locations (user_id, home, home_area_label)
-		VALUES ($1, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4)
+		VALUES ($1, ST_SetSRID(ST_MakePoint(round($2::numeric / 0.014) * 0.014, round($3::numeric / 0.014) * 0.014), 4326)::geography, $4)
 		ON CONFLICT (user_id) DO UPDATE SET
 			home = EXCLUDED.home,
 			home_area_label = EXCLUDED.home_area_label,
@@ -214,6 +220,9 @@ func (s *Service) PutTravel(w http.ResponseWriter, r *http.Request, userID strin
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if !s.allowLocationWrite(ctx, w, userID) {
+		return
+	}
 
 	var hasHome bool
 	if err := s.DB.QueryRowContext(ctx,
@@ -239,8 +248,8 @@ func (s *Service) PutTravel(w http.ResponseWriter, r *http.Request, userID strin
 	var expiresAt time.Time
 	err = s.DB.QueryRowContext(ctx, `
 		INSERT INTO locations (user_id, home, home_area_label, travel, travel_area_label, travel_expires_at)
-		VALUES ($1, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4,
-			ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4, now() + make_interval(days => $5))
+		VALUES ($1, ST_SetSRID(ST_MakePoint(round($2::numeric / 0.014) * 0.014, round($3::numeric / 0.014) * 0.014), 4326)::geography, $4,
+			ST_SetSRID(ST_MakePoint(round($2::numeric / 0.014) * 0.014, round($3::numeric / 0.014) * 0.014), 4326)::geography, $4, now() + make_interval(days => $5))
 		ON CONFLICT (user_id) DO UPDATE SET
 			travel = EXCLUDED.travel,
 			travel_area_label = EXCLUDED.travel_area_label,
@@ -518,6 +527,31 @@ func postcodeShaped(value string) bool {
 		if (char < '0' || char > '9') && (char < 'A' || char > 'Z') {
 			return false
 		}
+	}
+	return true
+}
+
+// allowLocationWrite caps location writes at 10/hour per user in the
+// shared rate-limit table. Legitimate area changes are rare; probing
+// patterns need many writes (#60).
+func (s *Service) allowLocationWrite(ctx context.Context, w http.ResponseWriter, userID string) bool {
+	windowStart := time.Now().UTC().Truncate(time.Hour)
+	key := sha256.Sum256([]byte("location-write|" + userID))
+	var attempts int
+	err := s.DB.QueryRowContext(ctx, `
+		INSERT INTO auth_rate_limits (key_hash, window_start, attempts)
+		VALUES ($1, $2, 1)
+		ON CONFLICT (key_hash, window_start)
+		DO UPDATE SET attempts = auth_rate_limits.attempts + 1
+		RETURNING attempts`, key[:], windowStart).Scan(&attempts)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return false
+	}
+	if attempts > 10 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(windowStart.Add(time.Hour).Sub(time.Now()).Seconds())+1))
+		httpapi.WriteError(w, http.StatusTooManyRequests, "too many requests")
+		return false
 	}
 	return true
 }
