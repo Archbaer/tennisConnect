@@ -549,7 +549,7 @@ func (s *Service) allowLocationWrite(ctx context.Context, w http.ResponseWriter,
 		return false
 	}
 	if attempts > 10 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(windowStart.Add(time.Hour).Sub(time.Now()).Seconds())+1))
+		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(windowStart.Add(time.Hour)).Seconds())+1))
 		httpapi.WriteError(w, http.StatusTooManyRequests, "too many requests")
 		return false
 	}
