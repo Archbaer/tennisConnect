@@ -155,7 +155,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
         <button class="btn btn-primary align-self-start" onclick={showInstagram}>Show Instagram</button>
       {:else}
         <p class="notice mb-0">
-          {match.display_name} hasn't added Instagram. Tennis Connect doesn't have chat yet, so meet on court at the times above.
+          {match.display_name} hasn't added Instagram. If chat is on for both of you, you can talk above — otherwise meet on court at the times above.
         </p>
       {/if}
     </div>
