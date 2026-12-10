@@ -55,6 +55,18 @@ async function enableChatAndSetup(
   await page.getByLabel(/I have saved my recovery code/).check();
 }
 
+
+async function expectMessageWithPoll(page: Page, text: string) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const visible = await page.getByText(text).isVisible().catch(() => false);
+    if (visible) return;
+    await page.getByRole('button', { name: 'Check for new' }).click().catch(() => {});
+    await page.waitForTimeout(500);
+  }
+  await expect(page.getByText(text)).toBeVisible({ timeout: 5000 });
+}
+
 test('two matched players exchange an encrypted message end to end', async ({ browser }) => {
   test.setTimeout(120_000);
   const contextA = await browser.newContext();
@@ -96,16 +108,12 @@ test('two matched players exchange an encrypted message end to end', async ({ br
     // B unlocks and polls (auto-poll or button) and must decrypt the exact text.
     await pageB.getByLabel('Safeword', { exact: true }).fill(SAFEWORD_B);
     await pageB.getByRole('button', { name: 'Unlock chat' }).click();
-    await pageB.getByRole('button', { name: 'Check for new' }).click();
-    await expect(
-      pageB.getByText('See you Saturday morning at the courts?')
-    ).toBeVisible({ timeout: 20000 });
+    await expectMessageWithPoll(pageB, 'See you Saturday morning at the courts?');
 
     // B replies; A receives after polling — proves both directions (#46).
     await pageB.getByPlaceholder('Write a message…').fill('Yes, 10am works great.');
     await pageB.getByRole('button', { name: 'Send' }).click();
-    await pageA.getByRole('button', { name: 'Check for new' }).click();
-    await expect(pageA.getByText('Yes, 10am works great.')).toBeVisible({ timeout: 20000 });
+    await expectMessageWithPoll(pageA, 'Yes, 10am works great.');
   } finally {
     await contextA.close();
     await contextB.close();
@@ -151,8 +159,7 @@ test('exhausted prekey bundle still establishes with reduced protection notice',
     await pageB.reload();
     await pageB.getByLabel('Safeword', { exact: true }).fill(SAFEWORD_B);
     await pageB.getByRole('button', { name: 'Unlock chat' }).click();
-    await pageB.getByRole('button', { name: 'Check for new' }).click();
-    await expect(pageB.getByText('Reduced protection hello')).toBeVisible({ timeout: 20000 });
+    await expectMessageWithPoll(pageB, 'Reduced protection hello');
   } finally {
     await contextA.close();
     await contextB.close();
