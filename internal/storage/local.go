@@ -57,7 +57,8 @@ func (s *Local) resolve(key string) (string, error) {
 			return "", errInvalidKey
 		}
 		for _, r := range seg {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
+			ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_'
+			if !ok {
 				return "", errInvalidKey
 			}
 		}
@@ -84,13 +85,13 @@ func (s *Local) Put(_ context.Context, key string, data []byte) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Chmod(0o640); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -111,7 +112,7 @@ func (s *Local) Get(_ context.Context, key string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := saferead.ReadBounded(f, photos.MaxPhotoBytes)
 	if errors.Is(err, saferead.ErrTooLarge) {
 		return nil, photos.ErrObjectTooLarge
@@ -177,5 +178,5 @@ func (s *Local) ServeSigned(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(data)
+	_, _ = w.Write(data) //nolint:gosec // G705 false positive: bytes are a stored JPEG served as image/jpeg + nosniff
 }

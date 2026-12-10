@@ -212,7 +212,7 @@ jobs:
             done
           }
           # Assert the exact table set, not a count. A count cannot fail for the
-          # reason this job exists: PostGIS installs spatial_ref_sys plus two
+          # reason this job exists: PostGIS installs plus two
           # geometry_columns/geography_columns views, so a dropped migration can
           # be masked by the extension's own objects and still clear a threshold
           # (deleting 000005_locations.sql still yields 10 tables >= 10).
