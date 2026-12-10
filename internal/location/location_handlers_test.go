@@ -194,8 +194,10 @@ func TestLocationUKBoundaries(t *testing.T) {
 		t.Fatalf("stored label = %q", label)
 	}
 	latitude, longitude := storedCoordinates(t, userID)
-	if latitude != 51.4649 || longitude != -0.1611 {
-		t.Fatalf("stored coordinates = %v,%v", latitude, longitude)
+	// Points snap to the ~1-mile grid before storage (#60 trilateration guard):
+	// 51.4649 -> round(/0.014)*0.014 = 51.464, -0.1611 -> -0.168.
+	if latitude != 51.464 || longitude != -0.168 {
+		t.Fatalf("stored coordinates = %v,%v, want snapped 51.464,-0.168", latitude, longitude)
 	}
 
 	geocoder.reverseErr = ErrOutsideUK
