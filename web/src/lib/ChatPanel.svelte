@@ -3,8 +3,10 @@
   import {
     b64decode,
     b64encode,
+    clearLocalIdentity,
     createIdentity,
     hasLocalIdentity,
+    persistIdentity,
     isChatCryptoSupported,
     loadLocalHistory,
     localFingerprint,
@@ -25,6 +27,12 @@
   let profileChecked = false;
   let chatEnabled = false;
   let identityReady = false;
+  let serverIdentityExists = false;
+  let needsRecovery = false;
+  let recoveryCodeInput = '';
+  let newSafewordInput = '';
+  let undecryptableCount = 0;
+  let recoverySaved = false;
   let unsupported = !isChatCryptoSupported();
   let safeword = '';
   let confirmingConsent = false;
@@ -64,10 +72,20 @@
     try {
       const profile = await apiJSON<Profile>('/api/v1/profile');
       chatEnabled = Boolean(profile.chat_enabled);
+      const own = await apiJSON<{ exists: boolean; fingerprint?: string }>('/api/v1/chat/identity/me').catch(() => null);
+      serverIdentityExists = Boolean(own?.exists);
       identityReady = await hasLocalIdentity();
-      if (chatEnabled && identityReady) {
-        const mine = await localFingerprint();
-        void mine;
+      const localFp = identityReady ? await localFingerprint() : null;
+      if (identityReady && own && !own.exists) {
+        // Orphan local identity from a failed setup (#43): clear it so the
+        // setup form comes back instead of a dead-end action button.
+        await clearLocalIdentity();
+        identityReady = false;
+      } else if (identityReady && own?.exists && own.fingerprint && localFp !== own.fingerprint) {
+        // Different device identity than the server's: needs recovery.
+        needsRecovery = true;
+      } else if (!identityReady && own?.exists) {
+        needsRecovery = true;
       }
       if (match.chat_state === 'active') {
         await loadPartner();
@@ -97,9 +115,9 @@
     error = '';
     busy = true;
     try {
-      if (!consentAgreed) {
-        await agreeConsent();
-      }
+      // Always record consent: ticking the checkbox is the user's
+      // agreement, not proof a receipt exists yet (#42).
+      await agreeConsent();
       const words = safeword.trim().split(/\s+/).filter(Boolean);
       if (words.length < 4) {
         error = 'Choose a safeword of at least 4 words. You will need it on every device.';
@@ -121,6 +139,8 @@
           salt_b64: b64encode(created.recoverySalt)
         })
       });
+      // Persist locally only now that the server accepted everything (#43).
+      await persistIdentity(created.wrapped, created.salt, created.identity);
       await requestPersistentStorage();
       identityReady = true;
       unlocked = await unlockIdentity(safeword.trim());
@@ -141,7 +161,9 @@
       await refreshHistory();
       showToast('Chat unlocked.');
     } catch {
-      error = 'That safeword does not unlock chat on this device.';
+      error = identityReady
+        ? 'That safeword does not unlock chat on this device.'
+        : 'No chat identity on this device yet. Use recovery or set up chat below.';
     } finally {
       safeword = '';
     }
@@ -150,17 +172,29 @@
   async function recoverNow() {
     error = '';
     try {
+      const code = recoveryCodeInput.trim();
+      const newSafeword = newSafewordInput.trim();
+      if (!code) {
+        error = 'Paste your recovery code first.';
+        return;
+      }
+      if (newSafeword.split(/\s+/).filter(Boolean).length < 4) {
+        error = 'Choose a new safeword of at least 4 words for this device.';
+        return;
+      }
       const recovery = await apiJSON<{ wrapped_key_b64: string; salt_b64: string }>('/api/v1/chat/recovery');
       const own = await apiJSON<ChatIdentity & { exists: boolean }>('/api/v1/chat/identity/me');
       if (!own.exists || !own.encryption_public_key) {
         error = 'No published chat identity to recover. Set up chat on your original device first.';
         return;
       }
-      unlocked = await unlockWithRecovery(safeword.trim(), recovery.wrapped_key_b64, recovery.salt_b64, {
+      unlocked = await unlockWithRecovery(code, recovery.wrapped_key_b64, recovery.salt_b64, {
         encryptionPublicKey: own.encryption_public_key,
         signingPublicKey: own.signing_public_key,
         fingerprint: own.fingerprint
-      });
+      }, newSafeword);
+      needsRecovery = false;
+      identityReady = true;
       await loadPartner();
       await refreshHistory();
       showToast('Chat recovered on this device.');
@@ -185,7 +219,11 @@
     error = '';
     try {
       await apiJSON(`/api/v1/matches/${match.match_id}/chat/${action}`, { method: 'POST' });
-      match = { ...match, chat_state: action === 'accept' ? 'active' : action === 'decline' ? 'declined' : 'requested' };
+      match = {
+        ...match,
+        chat_state: action === 'accept' ? 'active' : action === 'decline' ? 'declined' : 'requested',
+        chat_requested_by: action === 'request' ? me : match.chat_requested_by
+      };
       if (match.chat_state === 'active') await loadPartner();
       showToast(action === 'request' ? 'Chat request sent.' : action === 'accept' ? 'Chat is on.' : 'Chat declined. Socials only.');
     } catch (problem) {
@@ -202,8 +240,12 @@
         `/api/v1/chat/messages?match_id=${encodeURIComponent(match.match_id)}`
       );
       remoteEnvelopes = page.messages;
+      const ackable: string[] = [];
       for (const envelope of remoteEnvelopes) {
-        if (envelope.sender_id === me) continue;
+        if (envelope.sender_id === me) {
+          ackable.push(envelope.id);
+          continue;
+        }
         try {
           const text = await openMessage({
             unlocked,
@@ -213,6 +255,7 @@
             ciphertext: b64decode(envelope.ciphertext_b64),
             nonce: b64decode(envelope.nonce_b64)
           });
+          ackable.push(envelope.id);
           const local: LocalMessage = {
             matchId: match.match_id,
             seq: envelope.seq,
@@ -225,22 +268,28 @@
             messages = [...messages, local].sort((a, b) => a.seq - b.seq);
           }
         } catch {
-          // Undecryptable envelope (key rotation): keep a placeholder.
-          messages = [...messages, {
-            matchId: match.match_id,
-            seq: envelope.seq,
-            senderId: envelope.sender_id,
-            text: '[unreadable — identity changed or key mismatch]',
-            clientTs: envelope.client_ts
-          }];
+          // Undecryptable envelope: do NOT ack it (message must survive for
+          // retry after a fix/re-key, #51). Show a placeholder only.
+          undecryptableCount += 1;
+          if (!messages.some((item) => item.seq === envelope.seq && item.senderId === envelope.sender_id)) {
+            messages = [...messages, {
+              matchId: match.match_id,
+              seq: envelope.seq,
+              senderId: envelope.sender_id,
+              text: '[unreadable — identity changed or key mismatch]',
+              clientTs: envelope.client_ts
+            }];
+          }
         }
       }
-      if (remoteEnvelopes.length) {
+      if (ackable.length) {
         await apiJSON('/api/v1/chat/messages/ack', {
           method: 'POST',
-          body: JSON.stringify({ ids: remoteEnvelopes.map((item) => item.id) })
+          body: JSON.stringify({ ids: ackable })
         });
-        remoteEnvelopes = [];
+      }
+      if (undecryptableCount > 0) {
+        error = `${undecryptableCount} message(s) could not be decrypted and were kept on the server. Unlock with the right safeword or recover your identity, then check again.`;
       }
     } catch {
       // Transient poll failure: keep local history visible.
@@ -348,16 +397,32 @@
     </div>
   {:else if state === 'active'}
     {#if !unlocked}
-      <form class="stack" onsubmit={(event) => { event.preventDefault(); void unlockNow(); }}>
-        <label>
-          Safeword
-          <input class="form-control" type="password" autocomplete="current-password" bind:value={safeword} required />
-        </label>
-        <div class="d-flex flex-wrap gap-2">
-          <button class="btn btn-primary" type="submit">Unlock chat</button>
-          <button class="btn btn-outline-secondary" type="button" onclick={recoverNow}>Use recovery code instead</button>
-        </div>
-      </form>
+      {#if needsRecovery}
+        <form class="stack" onsubmit={(event) => { event.preventDefault(); void recoverNow(); }}>
+          <p class="muted mb-0">
+            Chat is set up on another device. Recover it here with your recovery code,
+            then choose a safeword for this device. Message history stays on your other
+            device — new messages will sync here.
+          </p>
+          <label>
+            Recovery code
+            <input class="form-control" type="password" autocomplete="off" bind:value={recoveryCodeInput} required />
+          </label>
+          <label>
+            New safeword for this device (4+ words)
+            <input class="form-control" type="password" autocomplete="new-password" bind:value={newSafewordInput} required />
+          </label>
+          <button class="btn btn-primary align-self-start" type="submit" disabled={busy}>Recover chat here</button>
+        </form>
+      {:else}
+        <form class="stack" onsubmit={(event) => { event.preventDefault(); void unlockNow(); }}>
+          <label>
+            Safeword
+            <input class="form-control" type="password" autocomplete="current-password" bind:value={safeword} required />
+          </label>
+          <button class="btn btn-primary align-self-start" type="submit">Unlock chat</button>
+        </form>
+      {/if}
     {:else}
       {#if partnerIdentity}
         <p class="muted mb-0">
@@ -390,7 +455,23 @@
     {/if}
   {/if}
 
-  {#if !identityReady && chatEnabled && state !== 'declined'}
+  {#if recoveryCodeShown}
+    <div class="notice stack" role="alert">
+      <p class="mb-0">
+        <strong>Save your recovery code now</strong> — it cannot be shown again, and
+        without it (plus your safeword) you cannot recover chat on a new device:
+      </p>
+      <code class="recovery-code">{recoveryCodeShown}</code>
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" bind:checked={recoverySaved} />
+        <span class="form-check-label">I have saved my recovery code somewhere safe.</span>
+      </label>
+    </div>
+  {/if}
+
+  {#if needsRecovery && state === 'active'}
+    <!-- Recovery form is shown in the active thread above (#49). -->
+  {:else if !identityReady && chatEnabled && state !== 'declined' && !serverIdentityExists}
     <form class="stack mt-2" onsubmit={(event) => { event.preventDefault(); void setupIdentity(); }}>
       <p class="muted mb-0">
         First time on this device: agree to the <a href="/chat-policy">chat privacy document (chat-v1)</a>,
@@ -407,11 +488,6 @@
       <button class="btn btn-primary align-self-start" type="submit" disabled={busy || !consentAgreed}>
         Set up chat on this device
       </button>
-      {#if recoveryCodeShown}
-        <p class="notice mb-0">
-          Recovery code (save it somewhere safe — it cannot be shown again): <code>{recoveryCodeShown}</code>
-        </p>
-      {/if}
       <p class="muted mb-0">With the code plus your safeword you can recover chat on a new device. Without either, local history is lost.</p>
     </form>
   {/if}
