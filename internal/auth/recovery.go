@@ -15,11 +15,21 @@ const (
 	recoveryDays       = 30
 	recoverySessionTTL = 15 * time.Minute
 	recoveryCookie     = "tennisconnect_recovery"
+
+	// __Host- prefix applies whenever Secure (see sessionCookieNameFor):
+	// browsers then reject same-name cookies planted from subdomains.
 )
+
+func recoveryCookieNameFor(secure bool) string {
+	if secure {
+		return "__Host-" + recoveryCookie
+	}
+	return recoveryCookie
+}
 
 func setRecoveryCookie(w http.ResponseWriter, token string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     recoveryCookie,
+		Name:     recoveryCookieNameFor(secure),
 		Value:    token,
 		Path:     "/",
 		Expires:  time.Now().Add(recoverySessionTTL),
@@ -32,7 +42,7 @@ func setRecoveryCookie(w http.ResponseWriter, token string, secure bool) {
 
 func clearRecoveryCookie(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     recoveryCookie,
+		Name:     recoveryCookieNameFor(secure),
 		Path:     "/",
 		Expires:  time.Unix(1, 0),
 		MaxAge:   -1,
@@ -62,7 +72,7 @@ func createRecoverySession(ctx context.Context, tx *sql.Tx, userID string) (stri
 // use a normal session; this is the only credential that can read recovery state.
 func (a *Service) loadRecovery(w http.ResponseWriter, r *http.Request) (string, time.Time, bool) {
 	httpapi.PreventCaching(w)
-	cookie, err := r.Cookie(recoveryCookie)
+	cookie, err := r.Cookie(recoveryCookieNameFor(a.CookieSecure))
 	if err != nil || !validAuthToken(cookie.Value) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "recovery link expired")
 		return "", time.Time{}, false

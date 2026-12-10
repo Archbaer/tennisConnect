@@ -108,6 +108,13 @@ func insertSession(ctx context.Context, tx *sql.Tx, userID string, hash [32]byte
 
 const linkCookieName = "tennisconnect_link"
 
+func linkCookieNameFor(secure bool) string {
+	if secure {
+		return "__Host-" + linkCookieName
+	}
+	return linkCookieName
+}
+
 // linkBindingValue derives the browser-binding cookie for a magic-link
 // token. RequestLink sets it (HttpOnly) in the requesting browser;
 // VerifyLink and Register require it before consuming the token, so a
@@ -122,7 +129,7 @@ func linkBindingValue(token string) string {
 
 func setLinkCookie(w http.ResponseWriter, token string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     linkCookieName,
+		Name:     linkCookieNameFor(secure),
 		Value:    linkBindingValue(token),
 		Path:     "/",
 		Expires:  time.Now().Add(15 * time.Minute),
@@ -135,7 +142,7 @@ func setLinkCookie(w http.ResponseWriter, token string, secure bool) {
 
 func clearLinkCookie(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     linkCookieName,
+		Name:     linkCookieNameFor(secure),
 		Path:     "/",
 		Expires:  time.Unix(1, 0),
 		MaxAge:   -1,
@@ -145,8 +152,8 @@ func clearLinkCookie(w http.ResponseWriter, secure bool) {
 	})
 }
 
-func validLinkBinding(r *http.Request, token string) bool {
-	cookie, err := r.Cookie(linkCookieName)
+func validLinkBinding(r *http.Request, token string, secure bool) bool {
+	cookie, err := r.Cookie(linkCookieNameFor(secure))
 	if err != nil {
 		return false
 	}
@@ -216,7 +223,7 @@ func (a *Service) VerifyLink(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
 		return
 	}
-	if !validLinkBinding(r, token) {
+	if !validLinkBinding(r, token, a.CookieSecure) {
 		logAuthFailure("invalid_or_expired_token")
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
 		return
@@ -328,7 +335,7 @@ func (a *Service) Register(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
 		return
 	}
-	if !validLinkBinding(r, token) {
+	if !validLinkBinding(r, token, a.CookieSecure) {
 		logAuthFailure("invalid_or_expired_token")
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
 		return

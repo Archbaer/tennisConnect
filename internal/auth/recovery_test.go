@@ -21,7 +21,7 @@ func recoveryCookieFor(t *testing.T, auth *Service, emails *[]capturedEmail, ema
 	if response.Code != http.StatusOK {
 		t.Fatalf("verify status = %d: %s", response.Code, response.Body.String())
 	}
-	cookie := responseCookie(t, response, recoveryCookie)
+	cookie := responseCookie(t, response, recoveryCookieNameFor(auth.CookieSecure))
 	if cookie == nil {
 		t.Fatal("missing recovery cookie")
 	}
@@ -48,7 +48,7 @@ func TestRecoveryStatusAndRecover(t *testing.T) {
 	if recovered.Code != http.StatusOK {
 		t.Fatalf("recover = %d %s", recovered.Code, recovered.Body.String())
 	}
-	cleared := responseCookie(t, recovered, recoveryCookie)
+	cleared := responseCookie(t, recovered, recoveryCookieNameFor(auth.CookieSecure))
 	if cleared == nil || cleared.MaxAge != -1 {
 		t.Fatal("recovery cookie was not cleared")
 	}

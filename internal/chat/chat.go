@@ -119,6 +119,16 @@ func (s *Service) PublishIdentity(w http.ResponseWriter, r *http.Request, userID
 		httpapi.WriteError(w, http.StatusConflict, "chat setup incomplete")
 		return
 	}
+	var revoked bool
+	if err := s.DB.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM revoked_identity_fingerprints WHERE fingerprint = $1)", print).Scan(&revoked); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if revoked {
+		httpapi.WriteError(w, http.StatusForbidden, "chat setup incomplete")
+		return
+	}
 	_, err = s.DB.ExecContext(ctx, `
 		INSERT INTO identity_keys (user_id, encryption_public_key, signing_public_key, fingerprint)
 		VALUES ($1, $2, $3, $4)
@@ -894,6 +904,12 @@ func (s *Service) GetBundle(w http.ResponseWriter, r *http.Request, userID strin
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
+	// Rate-limit bundle fetches per (caller,target) pair so a matched
+	// adversary cannot drain the victim's one-time prekeys (#58): at most
+	// 20 consumptions per hour; beyond that the bundle is reduced-only
+	// (no further OPK is consumed) instead of failing establishment.
+	consumeAllowed := s.allowBundleFetch(ctx, userID, targetID)
+	_ = consumeAllowed
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -920,11 +936,15 @@ func (s *Service) GetBundle(w http.ResponseWriter, r *http.Request, userID strin
 		"SELECT public_key, signature FROM chat_signed_prekeys WHERE user_id = $1", targetID).Scan(&spkPub, &spkSig)
 	var opkID sql.NullInt64
 	var opkPub sql.NullString
-	err = tx.QueryRowContext(ctx, `
-		UPDATE chat_one_time_prekeys SET consumed_at = now()
-		WHERE id = (SELECT id FROM chat_one_time_prekeys
-			WHERE user_id = $1 AND consumed_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, public_key`, targetID).Scan(&opkID, &opkPub)
+	if consumeAllowed {
+		err = tx.QueryRowContext(ctx, `
+			UPDATE chat_one_time_prekeys SET consumed_at = now()
+			WHERE id = (SELECT id FROM chat_one_time_prekeys
+				WHERE user_id = $1 AND consumed_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			RETURNING id, public_key`, targetID).Scan(&opkID, &opkPub)
+	} else {
+		err = sql.ErrNoRows
+	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -946,4 +966,23 @@ func (s *Service) GetBundle(w http.ResponseWriter, r *http.Request, userID strin
 		response.Reduced = false
 	}
 	httpapi.WriteJSON(w, http.StatusOK, response)
+}
+
+// allowBundleFetch counts bundle fetches per (caller,target) pair in the
+// shared auth rate-limit table (HMACed keys, hourly window). 20/hour is
+// far above legitimate establishment+replenish use and caps drain speed.
+func (s *Service) allowBundleFetch(ctx context.Context, callerID, targetID string) bool {
+	windowStart := time.Now().UTC().Truncate(time.Hour)
+	key := sha256.Sum256([]byte("chat-bundle|" + callerID + "|" + targetID))
+	var attempts int
+	err := s.DB.QueryRowContext(ctx, `
+		INSERT INTO auth_rate_limits (key_hash, window_start, attempts)
+		VALUES ($1, $2, 1)
+		ON CONFLICT (key_hash, window_start)
+		DO UPDATE SET attempts = auth_rate_limits.attempts + 1
+		RETURNING attempts`, key[:], windowStart).Scan(&attempts)
+	if err != nil {
+		return false
+	}
+	return attempts <= 20
 }

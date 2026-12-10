@@ -427,3 +427,60 @@ func TestSendResendAfterAckReplacesFrankingReceipt(t *testing.T) {
 	}
 	_ = b
 }
+
+func TestPublishIdentityRejectsRevokedFingerprint(t *testing.T) {
+	svc := newTestChat(t)
+	userID := insertChatUser(t, "revoked@example.com", true)
+	addConsent(t, userID)
+	encPub := b64repeat(3, 32)
+	signPub := b64repeat(4, 32)
+	print := fingerprint(bytes.Repeat([]byte{3}, 32), bytes.Repeat([]byte{4}, 32))
+	if _, err := testutil.DB.Exec("INSERT INTO revoked_identity_fingerprints (fingerprint) VALUES ($1)", print); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"encryption_public_key":%q,"signing_public_key":%q}`, encPub, signPub)
+	response := chatCall(svc.PublishIdentity, userID, http.MethodPost, "/api/v1/chat/identity", body)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("publish revoked fingerprint = %d, want 403", response.Code)
+	}
+}
+
+func TestBundleFetchRateLimitStopsConsumption(t *testing.T) {
+	svc := newTestChat(t)
+	a := insertChatUser(t, "a@example.com", true)
+	b := insertChatUser(t, "b@example.com", true)
+	addConsent(t, a)
+	addConsent(t, b)
+	setupIdentity(t, svc, a)
+	setupIdentity(t, svc, b)
+	insertMatch(t, a, b)
+	putBody := fmt.Sprintf(`{"signed_prekey":{"public_key":%q,"signature":%q},"one_time_prekeys":[%q]}`,
+		b64repeat(5, 32), b64repeat(6, 64), b64repeat(7, 32))
+	if response := chatCall(svc.PutBundle, b, http.MethodPut, "/api/v1/chat/prekeys", putBody); response.Code != http.StatusOK {
+		t.Fatalf("put bundle = %d", response.Code)
+	}
+	// 20 fetches allowed (only 1 OPK exists; fetches after drain return
+	// reduced without consuming), further fetches must stay reduced and
+	// never error. Pre-seed attempts near limit to check gating quickly:
+	limiterKey := sha256.Sum256([]byte("chat-bundle|" + a + "|" + b))
+	if _, err := testutil.DB.Exec(`
+		INSERT INTO auth_rate_limits (key_hash, window_start, attempts)
+		VALUES ($1, date_trunc('hour', now()), 25)
+		ON CONFLICT (key_hash, window_start) DO UPDATE SET attempts = 25`, limiterKey[:]); err != nil {
+		t.Fatalf("seed limiter: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/chat/bundle/"+b, nil)
+	request.SetPathValue("userId", b)
+	response := httptest.NewRecorder()
+	svc.GetBundle(response, request, a)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reduced":true`) {
+		t.Fatalf("rate-limited bundle = %d: %s", response.Code, response.Body.String())
+	}
+	var unconsumed int
+	if err := testutil.DB.QueryRow("SELECT count(*) FROM chat_one_time_prekeys WHERE user_id = $1 AND consumed_at IS NULL", b).Scan(&unconsumed); err != nil {
+		t.Fatal(err)
+	}
+	if unconsumed != 1 {
+		t.Fatalf("unconsumed after limited fetch = %d, want 1 (no consumption beyond limit)", unconsumed)
+	}
+}
