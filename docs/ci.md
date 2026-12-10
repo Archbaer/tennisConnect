@@ -90,9 +90,10 @@ present, otherwise the `go` line). When the scanner reports findings:
 
 ### Action pinning
 
-Every action is pinned to a full commit SHA with a `# vX.Y.Z` comment. Bump
-through `.github/dependabot.yml`, which groups all `github-actions` updates into
-a single PR, or manually after confirming the SHA:
+Every action is pinned to a full commit SHA with a `# vX.Y.Z` comment.
+Dependencies are bumped manually and deliberately (Dependabot was removed:
+new versions can introduce new vulnerabilities). Confirm the SHA before
+bumping:
 
 ```sh
 gh api repos/<owner>/<repo>/git/ref/tags/<tag> --jq '.object.sha'  # commit
