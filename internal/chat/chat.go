@@ -474,6 +474,7 @@ type envelopeInput struct {
 	HeaderDHpub string `json:"header_dh_pub"`
 	HeaderPN    *int   `json:"header_pn"`
 	HeaderOPKID *int64 `json:"header_opk_id"`
+	EphPub      string `json:"eph_pub"`
 }
 
 func frankMessage(matchID, senderID string, seq int64, clientTS string, ciphertextHash []byte) []byte {
@@ -581,6 +582,10 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 	var headerDH any
 	var headerPN any
 	var headerOPK any
+	var ephPub any
+	if input.EphPub != "" {
+		ephPub = input.EphPub
+	}
 	if hasHeader {
 		headerDH = input.HeaderDHpub
 		pn := 0
@@ -593,9 +598,9 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 		}
 	}
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO chat_envelopes (match_id, sender_id, recipient_id, seq, client_ts, ciphertext, nonce, frank_sig, ciphertext_hash, header_dh_pub, header_pn, header_opk_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-		input.MatchID, userID, row.otherID, input.Seq, clientTS, ciphertext, nonce, sig, hash[:], headerDH, headerPN, headerOPK).Scan(&id)
+		INSERT INTO chat_envelopes (match_id, sender_id, recipient_id, seq, client_ts, ciphertext, nonce, frank_sig, ciphertext_hash, header_dh_pub, header_pn, header_opk_id, eph_pub)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		input.MatchID, userID, row.otherID, input.Seq, clientTS, ciphertext, nonce, sig, hash[:], headerDH, headerPN, headerOPK, ephPub).Scan(&id)
 	if err != nil {
 		if strings.Contains(err.Error(), "unique") || strings.Contains(err.Error(), "duplicate") {
 			httpapi.WriteError(w, http.StatusConflict, "message already sent")
@@ -632,6 +637,7 @@ type envelopeItem struct {
 	HeaderDHPub string `json:"header_dh_pub,omitempty"`
 	HeaderPN    *int   `json:"header_pn,omitempty"`
 	HeaderOPKID *int64 `json:"header_opk_id,omitempty"`
+	EphPub      string `json:"eph_pub,omitempty"`
 }
 
 // List serves GET /api/v1/chat/messages?match_id=. Returns undelivered
@@ -661,7 +667,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, match_id, sender_id, seq, client_ts, ciphertext, nonce, frank_sig, created_at, header_dh_pub, header_pn, header_opk_id
+		SELECT id, match_id, sender_id, seq, client_ts, ciphertext, nonce, frank_sig, created_at, header_dh_pub, header_pn, header_opk_id, eph_pub
 		FROM chat_envelopes WHERE match_id = $1 AND recipient_id = $2
 		ORDER BY created_at, id`, matchID, userID)
 	if err != nil {
@@ -677,8 +683,9 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		var headerDH sql.NullString
 		var headerPN sql.NullInt64
 		var headerOPK sql.NullInt64
+		var ephPub sql.NullString
 		if err := rows.Scan(&item.ID, &item.MatchID, &item.SenderID, &item.Seq,
-			&clientTS, &ct, &nonce, &sig, &created, &headerDH, &headerPN, &headerOPK); err != nil {
+			&clientTS, &ct, &nonce, &sig, &created, &headerDH, &headerPN, &headerOPK, &ephPub); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
@@ -692,6 +699,9 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		if headerOPK.Valid {
 			opk := headerOPK.Int64
 			item.HeaderOPKID = &opk
+		}
+		if ephPub.Valid {
+			item.EphPub = ephPub.String
 		}
 		item.ClientTS = clientTS.UTC().Format(time.RFC3339Nano)
 		item.CreatedAt = created.UTC().Format(time.RFC3339Nano)
@@ -834,21 +844,24 @@ func (s *Service) PutBundle(w http.ResponseWriter, r *http.Request, userID strin
 		return
 	}
 	room := maxOneTimePrekeys - unconsumed
+	insertedIDs := []int64{}
 	for i, value := range decoded {
 		if i >= room {
 			break
 		}
-		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO chat_one_time_prekeys (user_id, public_key) VALUES ($1, $2)", userID, value); err != nil {
+		var id int64
+		if err := tx.QueryRowContext(ctx,
+			"INSERT INTO chat_one_time_prekeys (user_id, public_key) VALUES ($1, $2) RETURNING id", userID, value).Scan(&id); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
+		insertedIDs = append(insertedIDs, id)
 	}
 	if err := tx.Commit(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"one_time_prekey_ids": insertedIDs})
 }
 
 // GetBundle serves GET /api/v1/chat/bundle/{userId}: matched-pair gated.

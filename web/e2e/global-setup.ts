@@ -26,11 +26,15 @@ export default function seed(): void {
   const banned = tokenPair('banned');
   const reviewer = tokenPair('reviewer');
   const opponent = tokenPair('opponent');
+  const opponent2 = tokenPair('opponent2');
+  const player2 = tokenPair('player2');
   const sql = readFileSync(seedPath, 'utf8')
     .replaceAll('{{PLAYER_HASH}}', player.hash)
     .replaceAll('{{BANNED_HASH}}', banned.hash)
     .replaceAll('{{REVIEWER_HASH}}', reviewer.hash)
-    .replaceAll('{{OPPONENT_HASH}}', opponent.hash);
+    .replaceAll('{{OPPONENT_HASH}}', opponent.hash)
+    .replaceAll('{{OPPONENT2_HASH}}', opponent2.hash)
+    .replaceAll('{{PLAYER2_HASH}}', player2.hash);
 
   writeFileSync(
     statePath,
@@ -38,7 +42,9 @@ export default function seed(): void {
       player: player.token,
       banned: banned.token,
       reviewer: reviewer.token,
-      opponent: opponent.token
+      opponent: opponent.token,
+      opponent2: opponent2.token,
+      player2: player2.token
     }),
     { mode: 0o600 }
   );

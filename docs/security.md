@@ -80,18 +80,30 @@ their five-minute lifetime.
   copy (ciphertext + salt) may be stored server-side for new-device recovery; the
   recovery code and safeword never leave the client. Forgotten safeword + lost code
   = local history unrecoverable; partners see an identity-changed warning.
-- **Blind relay:** messages are X25519-ECDH/HKDF-sealed AES-GCM envelopes, padded to
-  fixed size buckets (256 B–16 KB) so ciphertext length leaks at most a bucket.
-  The server stores envelopes until delivery-ack (7-day purge) and **franking
-  receipts for 90 days**: SHA-256(ciphertext) + the sender's Ed25519 signature over
-  hash‖match‖sender‖seq‖client_ts. A moderator can verify a reported message
-  cryptographically without the server ever holding plaintext.
-- **Known v1 limits (accepted, documented to users):** ECDH+HKDF chains, **not** the
-  Signal double ratchet — no per-message forward secrecy beyond per-message keys;
-  screenshot authenticity remains a human judgement corroborated by franking
-  metadata; metadata (participants, timing, IPs, sizes) is visible to the server;
-  local history lives in IndexedDB and can be evicted (consent doc warns; backup
-  export + `storage.persist()` mitigate). Unsupported browsers fall back to socials.
+- **Blind relay:** messages are AES-GCM envelopes, padded to fixed size buckets
+  (256 B–16 KB) so ciphertext length leaks at most a bucket. The server stores
+  envelopes until delivery-ack (7-day purge) and **franking receipts for 90 days**:
+  SHA-256(ciphertext) + the sender's Ed25519 signature over
+  hash‖match‖sender‖seq‖client_ts (v2 also binds the ratchet header). A moderator
+  can verify a reported message cryptographically without the server ever holding
+  plaintext.
+- **Forward secrecy (X3DH + Double Ratchet, #52):** sessions establish via X3DH
+  against a signed prekey + one-time prekey bundle (public keys only server-side;
+  one-time prekeys consumed atomically, replenished to 100). A DH ratchet steps on
+  every direction change and symmetric chains advance per message; message keys are
+  single-use and erased, skipped keys bounded (1000). Compromise of the long-term
+  identity key alone therefore cannot decrypt past messages, and chains recover
+  after a completed DH step. If the bundle is exhausted, establishment falls back
+  to the signed prekey only and the UI shows a reduced-protection notice (still
+  encrypted; one-time-prekey forward secrecy for the first message is lost until
+  replenished). Ratchet headers (dh_pub, prev-chain length, consumed prekey id,
+  X3DH ephemeral on the first message) are server-visible metadata.
+- **Remaining accepted limits (documented to users):** screenshot authenticity
+  remains a human judgement corroborated by franking metadata; metadata
+  (participants, timing, IPs, sizes, ratchet headers) is visible to the server;
+  local history and session state live in IndexedDB and can be evicted (consent
+  doc warns; backup export + `storage.persist()` mitigate identity loss, and
+  sessions re-establish after recovery). Unsupported browsers fall back to socials.
 - **Contact ban waiver:** contact-detail screening does not apply inside chat
   (product decision 2026-12-09); profile/photo/OCR screening is unchanged. The
   versioned consent document (`chat-v1`, receipt required to enable/accept) states

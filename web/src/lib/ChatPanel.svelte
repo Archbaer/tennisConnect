@@ -5,8 +5,16 @@
     b64encode,
     clearLocalIdentity,
     createIdentity,
+    ensureBundle,
+    establishInitiator,
+    establishResponder,
     hasLocalIdentity,
+    loadSession,
+    openRatchet,
     persistIdentity,
+    sealRatchet,
+    signFrankV2,
+    saveSession,
     isChatCryptoSupported,
     loadLocalHistory,
     localFingerprint,
@@ -17,6 +25,7 @@
     unlockIdentity,
     unlockWithRecovery,
     type LocalMessage,
+    type RatchetState,
     type UnlockedIdentity
   } from '#lib/chatCrypto';
   import { showToast } from '#lib/toasts';
@@ -33,6 +42,8 @@
   let newSafewordInput = '';
   let undecryptableCount = 0;
   let recoverySaved = false;
+  let session: RatchetState | null = null;
+  let reducedProtection = false;
   let unsupported = !isChatCryptoSupported();
   let safeword = '';
   let confirmingConsent = false;
@@ -144,6 +155,7 @@
       await requestPersistentStorage();
       identityReady = true;
       unlocked = await unlockIdentity(safeword.trim());
+      await publishBundle();
       chatEnabled = true;
       showToast('Chat set up on this device. Keep your recovery code safe.');
     } catch (problem) {
@@ -158,6 +170,8 @@
     error = '';
     try {
       unlocked = await unlockIdentity(safeword.trim());
+      await publishBundle();
+      await ensureSession();
       await refreshHistory();
       showToast('Chat unlocked.');
     } catch {
@@ -214,6 +228,72 @@
     }
   }
 
+  async function publishBundle() {
+    if (!unlocked) return;
+    try {
+      await ensureBundle({
+        unlocked,
+        publish: async (bundle, oneTimePublicKeys) => {
+          const response = await apiJSON<{ one_time_prekey_ids: number[] }>('/api/v1/chat/prekeys', {
+            method: 'PUT',
+            body: JSON.stringify({
+              signed_prekey: {
+                public_key: bundle.signedPrekeyPublicKey,
+                signature: bundle.signedPrekeySignature
+              },
+              one_time_prekeys: oneTimePublicKeys
+            })
+          });
+          return response.one_time_prekey_ids;
+        }
+      });
+    } catch {
+      // Bundle publish failure must not block unlock; sessions retry on send.
+    }
+  }
+
+  async function ensureSession(): Promise<RatchetState | null> {
+    if (!unlocked || match.chat_state !== 'active') return session;
+    const loaded = await loadSession(unlocked, match.match_id);
+    if (loaded) {
+      session = loaded;
+      reducedProtection = loaded.reduced;
+      return session;
+    }
+    return session;
+  }
+
+  async function establishIfNeeded(firstEnvelope?: ChatEnvelope): Promise<RatchetState | null> {
+    if (!unlocked) return null;
+    if (session) return session;
+    const loaded = await loadSession(unlocked, match.match_id);
+    if (loaded) {
+      session = loaded;
+      reducedProtection = loaded.reduced;
+      return session;
+    }
+    if (firstEnvelope?.header_dh_pub) {
+      session = await establishResponder({
+        unlocked,
+        matchId: match.match_id,
+        meId: me,
+        partnerId: match.player_id,
+        header: {
+          dhPub: firstEnvelope.header_dh_pub,
+          pn: firstEnvelope.header_pn ?? 0,
+          n: firstEnvelope.seq,
+          opkId: firstEnvelope.header_opk_id,
+          ephPub: (firstEnvelope as { eph_pub?: string }).eph_pub
+        },
+        theirIdentityPubB64: partnerIdentity!.encryption_public_key
+      });
+      reducedProtection = session.reduced;
+      await saveSession(unlocked, session);
+      return session;
+    }
+    return null;
+  }
+
   async function transition(action: 'request' | 'accept' | 'decline') {
     busy = true;
     error = '';
@@ -247,14 +327,33 @@
           continue;
         }
         try {
-          const text = await openMessage({
-            unlocked,
-            partnerEncryptionPublicKey: partnerIdentity.encryption_public_key,
-            matchId: match.match_id,
-            seq: envelope.seq,
-            ciphertext: b64decode(envelope.ciphertext_b64),
-            nonce: b64decode(envelope.nonce_b64)
-          });
+          let text: string;
+          if (envelope.header_dh_pub) {
+            const st = await establishIfNeeded(envelope);
+            if (!st) throw new Error('No ratchet session yet.');
+            text = await openRatchet({
+              unlocked,
+              state: st,
+              header: {
+                dhPub: envelope.header_dh_pub,
+                pn: envelope.header_pn ?? 0,
+                n: envelope.seq,
+                opkId: envelope.header_opk_id,
+                ephPub: (envelope as { eph_pub?: string }).eph_pub
+              },
+              ciphertext: b64decode(envelope.ciphertext_b64),
+              nonce: b64decode(envelope.nonce_b64)
+            });
+          } else {
+            text = await openMessage({
+              unlocked,
+              partnerEncryptionPublicKey: partnerIdentity.encryption_public_key,
+              matchId: match.match_id,
+              seq: envelope.seq,
+              ciphertext: b64decode(envelope.ciphertext_b64),
+              nonce: b64decode(envelope.nonce_b64)
+            });
+          }
           ackable.push(envelope.id);
           const local: LocalMessage = {
             matchId: match.match_id,
@@ -311,6 +410,81 @@
     busy = true;
     try {
       const seq = mySeq++;
+      let st = session ?? (await ensureSession());
+      if (!st) {
+        // Initiator path: fetch partner bundle and establish.
+        try {
+          const bundle = await apiJSON<{
+            encryption_public_key: string;
+            signed_prekey_public_key?: string;
+            signed_prekey_signature?: string;
+            one_time_prekey?: { id: number; public_key: string } | null;
+            reduced: boolean;
+          }>(`/api/v1/chat/bundle/${match.player_id}`);
+          if (bundle.signed_prekey_public_key && bundle.signed_prekey_signature) {
+            const est = await establishInitiator({
+              unlocked,
+              matchId: match.match_id,
+              meId: me,
+              partnerId: match.player_id,
+              partnerBundle: {
+                identityPublicKey: bundle.encryption_public_key,
+                signedPrekeyPublicKey: bundle.signed_prekey_public_key,
+                signedPrekeySignature: bundle.signed_prekey_signature,
+                oneTimePrekeys: bundle.one_time_prekey
+                  ? [{ id: bundle.one_time_prekey.id, publicKey: bundle.one_time_prekey.public_key }]
+                  : []
+              },
+              partnerSigningPubB64: partnerIdentity.signing_public_key,
+              oneTimeIndex: bundle.one_time_prekey ? 0 : undefined
+            });
+            st = est.state;
+            session = st;
+            reducedProtection = st.reduced;
+            await saveSession(unlocked, st);
+            // First-message header (eph/opk) rides on the envelope below.
+            (st as unknown as { pendingEphPub?: string }).pendingEphPub = est.header.ephPub;
+          }
+        } catch {
+          st = null;
+        }
+      }
+      if (st) {
+        const sealed = await sealRatchet({ unlocked, state: st, text });
+        const pendingEph = (st as unknown as { pendingEphPub?: string }).pendingEphPub;
+        const clientTs = new Date().toISOString();
+        const { frankSig } = await signFrankV2({
+          unlocked,
+          matchId: match.match_id,
+          senderId: me,
+          seq,
+          clientTs,
+          ciphertext: sealed.ciphertext,
+          dhPub: sealed.header.dhPub,
+          pn: sealed.header.pn
+        });
+        await apiJSON('/api/v1/chat/messages', {
+          method: 'POST',
+          body: JSON.stringify({
+            match_id: match.match_id,
+            seq,
+            client_ts: clientTs,
+            ciphertext_b64: b64encode(sealed.ciphertext),
+            nonce_b64: b64encode(sealed.nonce),
+            frank_sig_b64: b64encode(frankSig),
+            header_dh_pub: sealed.header.dhPub,
+            header_pn: sealed.header.pn,
+            header_opk_id: sealed.header.opkId ?? null,
+            eph_pub: pendingEph ?? null
+          })
+        });
+        delete (st as unknown as { pendingEphPub?: string }).pendingEphPub;
+        const local: LocalMessage = { matchId: match.match_id, seq, senderId: me, text, clientTs };
+        await storeLocalMessage(unlocked, local);
+        messages = [...messages, local];
+        draft = '';
+        return;
+      }
       const sealed = await sealMessage({
         unlocked,
         partnerEncryptionPublicKey: partnerIdentity.encryption_public_key,
@@ -427,8 +601,15 @@
       {#if partnerIdentity}
         <p class="muted mb-0">
           Safety number <code>{partnerIdentity.fingerprint.slice(0, 8)}…{partnerIdentity.fingerprint.slice(-8)}</code>
-          · messages are end-to-end encrypted
+          · messages are end-to-end encrypted with forward secrecy
           {#if identityChanged}· <strong>identity changed — verify before trusting old threads</strong>{/if}
+        </p>
+      {/if}
+      {#if reducedProtection}
+        <p class="notice mb-0" role="status">
+          Reduced protection: your partner had no one-time prekeys left, so this conversation
+          started with the signed prekey only. It remains encrypted; future sessions will use
+          one-time prekeys again once replenished.
         </p>
       {/if}
       <div class="chat-thread" aria-live="polite">

@@ -30,9 +30,11 @@ export type UnlockedIdentity = {
 };
 
 const DB_NAME = 'tennis-connect-chat';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_KEYS = 'identity';
 const STORE_HISTORY = 'history';
+const STORE_SESSIONS = 'sessions';
+const STORE_PREKEYS = 'prekeys';
 const PBKDF2_ITERATIONS = 600_000;
 const PADDING_BUCKETS = [256, 512, 1024, 2048, 4096, 8192, 16384];
 
@@ -488,6 +490,8 @@ function openDb(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_KEYS)) db.createObjectStore(STORE_KEYS);
       if (!db.objectStoreNames.contains(STORE_HISTORY)) db.createObjectStore(STORE_HISTORY);
+      if (!db.objectStoreNames.contains(STORE_SESSIONS)) db.createObjectStore(STORE_SESSIONS);
+      if (!db.objectStoreNames.contains(STORE_PREKEYS)) db.createObjectStore(STORE_PREKEYS);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -530,4 +534,214 @@ async function idbAll(store: string): Promise<Record<string, unknown>> {
     };
     request.onerror = () => reject(request.error);
   });
+}
+
+// ---- ratchet sessions + prekeys (#52) ----
+
+import {
+  generateBundle as ratchetGenerateBundle,
+  ratchetOpen,
+  ratchetSeal,
+  x3dhInitiate,
+  x3dhRespond,
+  type PrekeyBundle,
+  type RatchetHeader,
+  type RatchetState
+} from './chatRatchet';
+import type { ChatIdentity as RatchetPartner } from './api';
+
+export type { RatchetHeader, RatchetState };
+
+type StoredPrekeys = {
+  signedPrekeyPrivateJwk: JsonWebKey;
+  // server-assigned one-time prekey id -> private JWK (never array index:
+  // server ids are global bigints, local order differs)
+  oneTimePrivateByServerId: Record<string, JsonWebKey>;
+  bundleFingerprint: string;
+};
+
+async function encryptJson(unlocked: UnlockedIdentity, value: unknown): Promise<{ nonce: string; data: string }> {
+  const key = await deriveHistoryKey(unlocked);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce as BufferSource },
+    key,
+    new TextEncoder().encode(JSON.stringify(value)),
+  );
+  return { nonce: b64encode(nonce), data: b64encode(new Uint8Array(sealed)) };
+}
+
+async function decryptJson<T>(unlocked: UnlockedIdentity, record: { nonce: string; data: string }): Promise<T> {
+  const key = await deriveHistoryKey(unlocked);
+  const opened = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64decode(record.nonce) as BufferSource },
+    key,
+    b64decode(record.data) as BufferSource,
+  );
+  return JSON.parse(new TextDecoder().decode(opened)) as T;
+}
+
+export async function loadStoredPrekeys(unlocked: UnlockedIdentity): Promise<StoredPrekeys | null> {
+  const record = (await idbGet(STORE_PREKEYS, 'me')) as { nonce: string; data: string } | undefined;
+  if (!record) return null;
+  try {
+    return await decryptJson<StoredPrekeys>(unlocked, record);
+  } catch {
+    return null;
+  }
+}
+
+export async function storePrekeys(unlocked: UnlockedIdentity, prekeys: StoredPrekeys): Promise<void> {
+  await idbPut(STORE_PREKEYS, 'me', await encryptJson(unlocked, prekeys));
+}
+
+export async function ensureBundle(args: {
+  unlocked: UnlockedIdentity;
+  publish: (bundle: PrekeyBundle, oneTimePublicKeys: string[]) => Promise<number[]>;
+}): Promise<StoredPrekeys> {
+  const existing = await loadStoredPrekeys(args.unlocked);
+  if (existing && existing.oneTimePrivateByServerId && Object.keys(existing.oneTimePrivateByServerId).length > 0) {
+    return existing;
+  }
+  const generated = await ratchetGenerateBundle({
+    identityPublicKeyB64: args.unlocked.identity.encryptionPublicKey,
+    identitySigningPrivate: args.unlocked.signingPrivate,
+    oneTimeCount: 100,
+  });
+  const serverIds = await args.publish(generated.bundle, generated.bundle.oneTimePrekeys.map((k) => k.publicKey));
+  if (!serverIds || serverIds.length !== generated.oneTimePrivateByIndex.length) {
+    throw new Error('Prekey publish did not return aligned ids.');
+  }
+  const byServerId: Record<string, JsonWebKey> = {};
+  serverIds.forEach((serverId, i) => {
+    byServerId[String(serverId)] = generated.oneTimePrivateByIndex[i];
+  });
+  const stored: StoredPrekeys = {
+    signedPrekeyPrivateJwk: generated.signedPrekeyPrivateJwk,
+    oneTimePrivateByServerId: byServerId,
+    bundleFingerprint: args.unlocked.identity.fingerprint,
+  };
+  await storePrekeys(args.unlocked, stored);
+  return stored;
+}
+
+export async function loadSession(unlocked: UnlockedIdentity, matchId: string): Promise<RatchetState | null> {
+  const record = (await idbGet(STORE_SESSIONS, matchId)) as { nonce: string; data: string } | undefined;
+  if (!record) return null;
+  try {
+    return await decryptJson<RatchetState>(unlocked, record);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSession(unlocked: UnlockedIdentity, state: RatchetState): Promise<void> {
+  await idbPut(STORE_SESSIONS, state.matchId, await encryptJson(unlocked, state));
+}
+
+// establishInitiator runs X3DH against a fetched partner bundle and
+// returns the ready-to-send session + first header fields.
+export async function establishInitiator(args: {
+  unlocked: UnlockedIdentity;
+  matchId: string;
+  meId: string;
+  partnerId: string;
+  partnerBundle: PrekeyBundle;
+  partnerSigningPubB64: string;
+  oneTimeIndex?: number;
+}): Promise<{ state: RatchetState; header: RatchetHeader }> {
+  const { state, header } = await x3dhInitiate({
+    matchId: args.matchId,
+    meId: args.meId,
+    partnerId: args.partnerId,
+    myIdentityPriv: args.unlocked.encryptionPrivate,
+    partnerBundle: args.partnerBundle,
+    partnerSigningPubB64: args.partnerSigningPubB64,
+    oneTimeIndex: args.oneTimeIndex,
+  });
+  return { state, header };
+}
+
+export async function establishResponder(args: {
+  unlocked: UnlockedIdentity;
+  matchId: string;
+  meId: string;
+  partnerId: string;
+  header: RatchetHeader;
+  theirIdentityPubB64: string;
+}): Promise<RatchetState> {
+  const prekeys = await loadStoredPrekeys(args.unlocked);
+  if (!prekeys) throw new Error('No prekeys on this device. Set up chat first.');
+  const { state } = await x3dhRespond({
+    matchId: args.matchId,
+    meId: args.meId,
+    partnerId: args.partnerId,
+    myIdentityPriv: args.unlocked.encryptionPrivate,
+    mySignedPrekeyPrivJwk: prekeys.signedPrekeyPrivateJwk,
+    myOneTimePrivJwks: prekeys.oneTimePrivateByServerId,
+    header: args.header,
+    theirIdentityPubB64: args.theirIdentityPubB64,
+  });
+  return state;
+}
+
+export async function sealRatchet(args: {
+  unlocked: UnlockedIdentity;
+  state: RatchetState;
+  text: string;
+}): Promise<{ ciphertext: Uint8Array; nonce: Uint8Array; header: RatchetHeader }> {
+  const sealed = await ratchetSeal(args.state, padEnvelope(args.text));
+  await saveSession(args.unlocked, args.state);
+  return sealed;
+}
+
+export async function openRatchet(args: {
+  unlocked: UnlockedIdentity;
+  state: RatchetState;
+  header: RatchetHeader;
+  ciphertext: Uint8Array;
+  nonce: Uint8Array;
+}): Promise<string> {
+  const opened = await ratchetOpen(args.state, args.header, args.ciphertext, args.nonce);
+  await saveSession(args.unlocked, args.state);
+  return unpadEnvelope(opened);
+}
+
+export type { RatchetPartner };
+
+// ---- franking v2 (binds ratchet header) ----
+
+export async function signFrankV2(args: {
+  unlocked: UnlockedIdentity;
+  matchId: string;
+  senderId: string;
+  seq: number;
+  clientTs: string;
+  ciphertext: Uint8Array;
+  dhPub: string;
+  pn: number;
+}): Promise<{ frankSig: Uint8Array }> {
+  const hash = await sha256(args.ciphertext);
+  const payload = frankPayloadV2(args.matchId, args.senderId, args.seq, args.clientTs, hash, args.dhPub, args.pn);
+  const sig = new Uint8Array(
+    await crypto.subtle.sign('Ed25519', args.unlocked.signingPrivate, payload as BufferSource),
+  );
+  return { frankSig: sig };
+}
+
+function frankPayloadV2(
+  matchId: string,
+  senderId: string,
+  seq: number,
+  clientTs: string,
+  ciphertextHash: Uint8Array,
+  dhPub: string,
+  pn: number,
+): Uint8Array {
+  const base = frankPayload(matchId, senderId, seq, clientTs, ciphertextHash);
+  const tail = new TextEncoder().encode(`|${dhPub}|${pn}`);
+  const out = new Uint8Array(base.length + tail.length);
+  out.set(base);
+  out.set(tail, base.length);
+  return out;
 }
