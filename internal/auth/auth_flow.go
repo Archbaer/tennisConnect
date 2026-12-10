@@ -367,6 +367,17 @@ func (a *Service) Register(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	var blocked bool
+	if err := tx.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM blocked_emails WHERE email_lookup_hmac = $1)", identity.emailHMAC).Scan(&blocked); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if blocked {
+		logAuthFailure("banned")
+		httpapi.WriteError(w, http.StatusUnauthorized, "invalid or expired link")
+		return
+	}
 	var userID string
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO users (email_encrypted, email_lookup_hmac, birth_date, email_verified_at, last_active_at)
