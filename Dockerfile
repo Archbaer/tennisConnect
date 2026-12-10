@@ -6,7 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.26.11-bookworm AS api
+FROM golang:1.26.12-bookworm AS api
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
