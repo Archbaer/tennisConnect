@@ -28,7 +28,7 @@ import (
 const (
 	// MaxPhotoBytes is the upload and object size cap.
 	MaxPhotoBytes     = 5 << 20
-	maxPhotoPixels    = 12_000_000
+	maxPhotoPixels    = 4_000_000
 	maxPhotoDimension = 1600
 )
 
@@ -40,13 +40,18 @@ const (
 	moderationTimeout = 5 * time.Second
 )
 
+// decodeSem bounds concurrent image decodes to one (small-host memory).
+var decodeSem = make(chan struct{}, 1)
 var (
 	// ErrObjectMissing reports a photo object absent from storage.
 	ErrObjectMissing = errors.New("photo object missing")
 	// ErrObjectTooLarge reports a photo object above MaxPhotoBytes.
 	ErrObjectTooLarge = errors.New("photo object too large")
 
-	errInvalidImage       = errors.New("invalid image")
+	errInvalidImage = errors.New("invalid image")
+	// ErrImageBusy means another image is being decoded (single-flight on
+	// small hosts); handlers map it to a retryable 503, never a discard.
+	ErrImageBusy          = errors.New("image decode busy")
 	errPhotoLimit         = errors.New("photo limit reached")
 	errPhotoNotFound      = errors.New("photo not found")
 	errPhotoNotPending    = errors.New("photo is not pending")
@@ -105,6 +110,12 @@ func validateImage(data []byte, declaredType string) (validatedImage, error) {
 	}
 	if config.Width <= 0 || config.Height <= 0 || config.Width > maxPhotoPixels/config.Height {
 		return validatedImage{}, errInvalidImage
+	}
+	select {
+	case decodeSem <- struct{}{}:
+		defer func() { <-decodeSem }()
+	default:
+		return validatedImage{}, ErrImageBusy
 	}
 
 	source, _, err := image.Decode(bytes.NewReader(data))
@@ -321,6 +332,11 @@ func (s *Service) Upload(w http.ResponseWriter, r *http.Request, userID string) 
 		return
 	}
 	validated, err := validateImage(data, mediaType)
+	if errors.Is(err, ErrImageBusy) {
+		w.Header().Set("Retry-After", "1")
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
 	if err != nil {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid image")
 		return
@@ -414,10 +430,20 @@ func (s *Service) Process(w http.ResponseWriter, r *http.Request, userID string)
 		return
 	}
 	var sanitized []byte
+	var validErr error
 	if getErr == nil {
-		if validated, validErr := validateImage(data, http.DetectContentType(data)); validErr == nil {
+		var validated validatedImage
+		validated, validErr = validateImage(data, http.DetectContentType(data))
+		if validErr == nil {
 			sanitized = validated.data
 		}
+	}
+	if errors.Is(validErr, ErrImageBusy) {
+		// Retryable: keep the staged object addressable, never discard.
+		s.clearProcessing(ctx, photoID, userID)
+		w.Header().Set("Retry-After", "1")
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
 	}
 	if sanitized == nil {
 		s.discardInvalidPhoto(ctx, w, photoID, userID, originalKey)

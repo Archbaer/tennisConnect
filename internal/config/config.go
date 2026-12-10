@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -21,10 +22,7 @@ type Config struct {
 	EmailHMACKey       []byte
 	CookieSecure       bool
 	TrustProxy         bool
-	S3Bucket           string
-	S3Region           string
-	SightengineUser    string
-	SightengineSecret  string
+	PhotoDir           string
 	MapboxAccessToken  string
 	WebDir             string
 	LogLevel           string
@@ -52,21 +50,10 @@ func Load() (Config, error) {
 	if err := loadAuthConfig(&cfg); err != nil {
 		return Config{}, err
 	}
-	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
-		region := os.Getenv("AWS_REGION")
-		if region == "" {
-			return Config{}, errors.New("AWS_REGION is required when S3_BUCKET is set")
-		}
-		cfg.S3Bucket = bucket
-		cfg.S3Region = region
+	cfg.PhotoDir = filepath.Clean(strings.TrimSpace(os.Getenv("PHOTO_DIR")))
+	if cfg.PhotoDir == "." {
+		cfg.PhotoDir = ""
 	}
-	moderationUser := os.Getenv("SIGHTENGINE_API_USER")
-	moderationSecret := os.Getenv("SIGHTENGINE_API_SECRET")
-	if (moderationUser == "") != (moderationSecret == "") {
-		return Config{}, errors.New("SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET must be set together")
-	}
-	cfg.SightengineUser = moderationUser
-	cfg.SightengineSecret = moderationSecret
 	cfg.MapboxAccessToken = strings.TrimSpace(os.Getenv("MAPBOX_ACCESS_TOKEN"))
 	cfg.WebDir = strings.TrimSpace(os.Getenv("WEB_DIR"))
 	cfg.LogLevel = strings.ToLower(strings.TrimSpace(os.Getenv("LOG_LEVEL")))
@@ -102,10 +89,8 @@ func loadAuthConfig(cfg *Config) error {
 	if err != nil || address.Address == "" || len(cfg.EmailFrom) > 320 {
 		return errors.New("EMAIL_FROM must be a valid sender address")
 	}
+	// Optional: without a key the mailers log instead of sending (staging/local).
 	cfg.ResendAPIKey = strings.TrimSpace(os.Getenv("RESEND_API_KEY"))
-	if cfg.ResendAPIKey == "" {
-		return errors.New("RESEND_API_KEY is required")
-	}
 
 	if cfg.EmailEncryptionKey, err = decodeAuthKey("EMAIL_ENCRYPTION_KEY"); err != nil {
 		return err
