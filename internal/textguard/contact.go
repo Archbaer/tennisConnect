@@ -25,16 +25,18 @@ var (
 	contactDomain = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?::\d+)?(?:/\S*)?`)
 	contactEmail  = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	contactSocial = regexp.MustCompile(`(?i)(?:instagram\.com|instagr\.am)/\S*|(?:^|[^A-Za-z0-9_])@[A-Za-z0-9_.-]+`)
-	contactPhone  = regexp.MustCompile(`\+?\d[\d\s()./,;:×x_-]{6,}\d`)
+	contactPhone  = regexp.MustCompile(`\+?\d[\d\s()./,;_-]{6,}\d`)
 
 	// contactPhoneLetters catches numbers where O/o stand in for zero.
-	contactPhoneLetters = regexp.MustCompile(`\+?[0-9Oo][0-9Oo\s()./,;:×x_-]{6,}[0-9Oo]`)
+	contactPhoneLetters = regexp.MustCompile(`\+?[0-9Oo][0-9Oo\s()./,;_-]{6,}[0-9Oo]`)
 
 	atDotPhrase = regexp.MustCompile(`(?i)\b[A-Za-z0-9._%+\-]+\s+at\s+[A-Za-z0-9\-]+(?:\s+dot\s+[A-Za-z0-9\-]+)+\b`)
 	atWord      = regexp.MustCompile(`(?i)\s+at\s+`)
 	dotWord     = regexp.MustCompile(`(?i)\s+dot\s+`)
 	parenAt     = regexp.MustCompile(`(?i)\s*[\(\[]\s*at\s*[\)\]]\s*`)
 	parenDot    = regexp.MustCompile(`(?i)\s*[\(\[]\s*dot\s*[\)\]]\s*`)
+	colonRun    = regexp.MustCompile(`\d[\d:]*\d`)
+	clockRange  = regexp.MustCompile(`^([01]?\d|2[0-3]):[0-5]\d(?:-([01]?\d|2[0-3]):[0-5]\d)?$`)
 )
 
 var digitBlocks = []rune{
@@ -85,7 +87,32 @@ func Normalise(text string) string {
 		}
 		builder.WriteRune(r)
 	}
-	return strings.Join(strings.Fields(builder.String()), " ")
+	joined := strings.Join(strings.Fields(builder.String()), " ")
+	return foldDigitColonSeparators(joined)
+}
+
+// foldDigitColonSeparators rewrites digit runs joined by ':' (e.g.
+// 07700:900123) to space-separated form so the phone pattern sees them,
+// while leaving clock times (HH:MM, optionally ranges) untouched: a
+// colon group only folds when the full joined digit count reaches 8 and
+// the group is not a plausible time (hour<24, minute<60 single colon).
+func foldDigitColonSeparators(text string) string {
+	return colonRun.ReplaceAllStringFunc(text, func(group string) string {
+		digits := 0
+		for _, r := range group {
+			if r >= '0' && r <= '9' {
+				digits++
+			}
+		}
+		if digits < 8 {
+			return group
+		}
+		// Plausible clock time or time range: leave alone.
+		if clockRange.MatchString(group) {
+			return group
+		}
+		return strings.ReplaceAll(group, ":", " ")
+	})
 }
 
 // Check returns the first contact rule that matches, after normalisation.
