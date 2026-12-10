@@ -48,4 +48,36 @@ INSERT INTO reviewer_sessions (token_hash, reviewer_id, expires_at, mfa_at)
 VALUES (decode('{{REVIEWER_HASH}}', 'hex'),
         '00000000-0000-4000-8000-000000000201', now() + interval '1 hour', NULL);
 
+
+INSERT INTO users (id, email_encrypted, email_lookup_hmac, birth_date, email_verified_at, last_active_at)
+VALUES
+    ('00000000-0000-4000-8000-000000000104', decode('05', 'hex'), decode(repeat('a4', 32), 'hex'), '1993-04-04', now(), now());
+
+INSERT INTO profiles (user_id, display_name, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
+VALUES
+    ('00000000-0000-4000-8000-000000000104', 'Bea Opponent', 'woman', 'intermediate', 'Chat opponent.', 'all', 18, 120, 1);
+
+INSERT INTO availability (profile_id, weekday, start_time, end_time)
+VALUES
+    ('00000000-0000-4000-8000-000000000104', 2, '18:00', '21:00');
+
+INSERT INTO locations (user_id, home, home_area_label)
+VALUES
+    ('00000000-0000-4000-8000-000000000104', ST_SetSRID(ST_MakePoint(-0.14, 51.48), 4326)::geography, 'Battersea');
+
+INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
+VALUES
+    ('00000000-0000-4000-8000-000000000104', 'e2e/opponent-1', 1, 'approved');
+
+-- Player (101) and opponent (104) are already matched for chat specs.
+INSERT INTO matches (id, user_low, user_high)
+VALUES
+    ('00000000-0000-4000-8000-000000000301', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000104');
+
+INSERT INTO sessions (token_hash, user_id, expires_at)
+VALUES
+    (decode('{{OPPONENT_HASH}}', 'hex'),
+     '00000000-0000-4000-8000-000000000104', now() + interval '1 day');
+
 COMMIT;
+

@@ -1,0 +1,110 @@
+// Two-context encrypted-chat E2E (issues #42-51 regression guard).
+// Player (101) and Bea (104) are pre-matched by the seed
+// (match 00000000-0000-4000-8000-000000000301).
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+import { tokens } from './auth';
+
+const MATCH_ID = '00000000-0000-4000-8000-000000000301';
+const SAFEWORD_A = 'alpha bravo charlie delta';
+const SAFEWORD_B = 'echo foxtrot golf hotel india';
+
+async function useSession(context: BrowserContext, token: string) {
+  await context.addCookies([
+    {
+      name: 'tennisconnect_session',
+      value: token,
+      url: 'http://127.0.0.1:4173',
+      httpOnly: true,
+      sameSite: 'Lax'
+    }
+  ]);
+}
+
+async function enableChatAndSetup(
+  page: Page,
+  safeword: string,
+  onRecoveryCode: (code: string) => void
+) {
+  await page.goto('/matches');
+  // chat_enabled defaults off in the seed profile: enable via profile API
+  // through the page's own session (same-origin fetch).
+  await page.evaluate(async () => {
+    const profile = await (await fetch('/api/v1/profile', { credentials: 'include' })).json();
+    const put = await fetch('/api/v1/profile', {
+      method: 'PUT',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      // Seeded display names predate PUT grammar; normalize for the echo.
+      body: JSON.stringify({ ...profile, display_name: 'Player', chat_enabled: true })
+    });
+    if (!put.ok) throw new Error(`enable failed: ${put.status} ${await put.text()}`);
+  });
+  await page.goto(`/matches/${MATCH_ID}`);
+  await expect(page.getByRole('heading', { name: 'Chat' })).toBeVisible();
+  await page.getByLabel(/I have read and agree/).check();
+  await page.getByLabel(/Safeword \(4\+ words\)/).fill(safeword);
+  await page.getByRole('button', { name: 'Set up chat on this device' }).click();
+  // Recovery code must stay visible after setup succeeds (#44).
+  const code = page.locator('.recovery-code');
+  await expect(code).toBeVisible({ timeout: 15000 });
+  onRecoveryCode((await code.textContent())?.trim() ?? '');
+  await page.getByLabel(/I have saved my recovery code/).check();
+}
+
+test('two matched players exchange an encrypted message end to end', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const contextA = await browser.newContext();
+  const contextB = await browser.newContext();
+  try {
+    await useSession(contextA, tokens().player);
+    await useSession(contextB, tokens().opponent);
+    const pageA = await contextA.newPage();
+    const pageB = await contextB.newPage();
+
+    let codeA = '';
+    let codeB = '';
+    await enableChatAndSetup(pageA, SAFEWORD_A, (code) => (codeA = code));
+    expect(codeA.length).toBeGreaterThan(10);
+    await enableChatAndSetup(pageB, SAFEWORD_B, (code) => (codeB = code));
+    expect(codeB.length).toBeGreaterThan(10);
+
+    // A requests chat (instead of socials); B accepts (#50: A must see waiting, not accept buttons).
+    await pageA.getByRole('button', { name: 'Ask to chat here instead' }).click();
+    await expect(
+      pageA.getByText(/Waiting for .* to accept chat/)
+    ).toBeVisible({ timeout: 15000 });
+
+    await pageB.reload();
+    await pageB.getByRole('button', { name: 'Accept chat' }).click();
+    // After accepting, B is locked until safeword unlock.
+    await expect(pageB.getByRole('button', { name: 'Unlock chat' })).toBeVisible({ timeout: 15000 });
+
+    // A reloads (fresh match state), unlocks, sends.
+    await pageA.reload();
+    await pageA.getByLabel('Safeword', { exact: true }).fill(SAFEWORD_A);
+    await pageA.getByRole('button', { name: 'Unlock chat' }).click();
+    await pageA.getByPlaceholder('Write a message…').fill('See you Saturday morning at the courts?');
+    await pageA.getByRole('button', { name: 'Send' }).click();
+    await expect(pageA.getByText('See you Saturday morning at the courts?')).toBeVisible({
+      timeout: 15000
+    });
+
+    // B unlocks and polls (auto-poll or button) and must decrypt the exact text.
+    await pageB.getByLabel('Safeword', { exact: true }).fill(SAFEWORD_B);
+    await pageB.getByRole('button', { name: 'Unlock chat' }).click();
+    await pageB.getByRole('button', { name: 'Check for new' }).click();
+    await expect(
+      pageB.getByText('See you Saturday morning at the courts?')
+    ).toBeVisible({ timeout: 20000 });
+
+    // B replies; A receives after polling — proves both directions (#46).
+    await pageB.getByPlaceholder('Write a message…').fill('Yes, 10am works great.');
+    await pageB.getByRole('button', { name: 'Send' }).click();
+    await pageA.getByRole('button', { name: 'Check for new' }).click();
+    await expect(pageA.getByText('Yes, 10am works great.')).toBeVisible({ timeout: 20000 });
+  } finally {
+    await contextA.close();
+    await contextB.close();
+  }
+});

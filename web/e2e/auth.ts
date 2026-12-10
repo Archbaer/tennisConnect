@@ -5,6 +5,7 @@ export type E2ETokens = {
   player: string;
   banned: string;
   reviewer: string;
+  opponent: string;
 };
 
 // Written by global-setup.ts after the test database is seeded.
