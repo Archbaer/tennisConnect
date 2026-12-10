@@ -54,10 +54,10 @@ VALUES
   ('00000000-0000-4000-8000-000000000302', 2, '18:00', '21:00'),
   ('00000000-0000-4000-8000-000000000302', 4, '18:00', '21:00');
 
-INSERT INTO locations (user_id, home, home_area_label)
+INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
 VALUES
-  ('00000000-0000-4000-8000-000000000301', ST_SetSRID(ST_MakePoint(-0.16, 51.46), 4326)::geography, 'Battersea'),
-  ('00000000-0000-4000-8000-000000000302', ST_SetSRID(ST_MakePoint(-0.15, 51.47), 4326)::geography, 'Battersea');
+  ('00000000-0000-4000-8000-000000000301', 51.46, -0.16, 'Battersea'),
+  ('00000000-0000-4000-8000-000000000302', 51.47, -0.15, 'Battersea');
 
 INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
 VALUES
