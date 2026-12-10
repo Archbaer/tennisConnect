@@ -337,7 +337,7 @@
               header: {
                 dhPub: envelope.header_dh_pub,
                 pn: envelope.header_pn ?? 0,
-                n: envelope.seq,
+                n: envelope.header_n ?? envelope.seq,
                 opkId: envelope.header_opk_id,
                 ephPub: (envelope as { eph_pub?: string }).eph_pub
               },
@@ -475,6 +475,7 @@
             header_dh_pub: sealed.header.dhPub,
             header_pn: sealed.header.pn,
             header_opk_id: sealed.header.opkId ?? null,
+            header_n: sealed.header.n,
             eph_pub: pendingEph ?? null
           })
         });

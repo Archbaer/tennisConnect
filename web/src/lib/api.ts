@@ -139,6 +139,7 @@ export type ChatEnvelope = {
   header_dh_pub?: string;
   header_pn?: number;
   header_opk_id?: number;
+  header_n?: number;
   eph_pub?: string;
 };
 

@@ -306,7 +306,12 @@ export async function ratchetOpen(state: RatchetState, header: RatchetHeader, ci
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce as BufferSource }, key, ciphertext as BufferSource));
 }
 
+const MAX_SKIP_JUMP = 1000;
+
 async function skipReceiving(state: RatchetState, until: number): Promise<void> {
+  if (until - state.nr > MAX_SKIP_JUMP) {
+    throw new Error('Message number jump too large; refusing to skip ahead.');
+  }
   if (!state.ckr) {
     if (until === 0) return;
     throw new Error('Receiving chain not established yet.');

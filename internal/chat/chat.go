@@ -474,6 +474,7 @@ type envelopeInput struct {
 	HeaderDHpub string `json:"header_dh_pub"`
 	HeaderPN    *int   `json:"header_pn"`
 	HeaderOPKID *int64 `json:"header_opk_id"`
+	HeaderN     *int   `json:"header_n"`
 	EphPub      string `json:"eph_pub"`
 }
 
@@ -513,7 +514,7 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-	if !validUUID(input.MatchID) || input.Seq < 0 {
+	if !validUUID(input.MatchID) || input.Seq < 0 || input.Seq > 1000000 {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
@@ -568,7 +569,7 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 		if input.HeaderPN != nil {
 			pn = *input.HeaderPN
 		}
-		if pn < 0 || pn > 100000 {
+		if pn < 0 || pn > 100000 || (input.HeaderN != nil && (*input.HeaderN < 0 || *input.HeaderN > 100000)) {
 			httpapi.WriteError(w, http.StatusBadRequest, "invalid envelope")
 			return
 		}
@@ -583,6 +584,10 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 	var headerPN any
 	var headerOPK any
 	var ephPub any
+	var headerN any
+	if input.HeaderN != nil {
+		headerN = *input.HeaderN
+	}
 	if input.EphPub != "" {
 		ephPub = input.EphPub
 	}
@@ -598,9 +603,9 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 		}
 	}
 	err = tx.QueryRowContext(ctx, `
-		INSERT INTO chat_envelopes (match_id, sender_id, recipient_id, seq, client_ts, ciphertext, nonce, frank_sig, ciphertext_hash, header_dh_pub, header_pn, header_opk_id, eph_pub)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-		input.MatchID, userID, row.otherID, input.Seq, clientTS, ciphertext, nonce, sig, hash[:], headerDH, headerPN, headerOPK, ephPub).Scan(&id)
+		INSERT INTO chat_envelopes (match_id, sender_id, recipient_id, seq, client_ts, ciphertext, nonce, frank_sig, ciphertext_hash, header_dh_pub, header_pn, header_opk_id, eph_pub, header_n)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+		input.MatchID, userID, row.otherID, input.Seq, clientTS, ciphertext, nonce, sig, hash[:], headerDH, headerPN, headerOPK, ephPub, headerN).Scan(&id)
 	if err != nil {
 		if strings.Contains(err.Error(), "unique") || strings.Contains(err.Error(), "duplicate") {
 			httpapi.WriteError(w, http.StatusConflict, "message already sent")
@@ -637,6 +642,7 @@ type envelopeItem struct {
 	HeaderDHPub string `json:"header_dh_pub,omitempty"`
 	HeaderPN    *int   `json:"header_pn,omitempty"`
 	HeaderOPKID *int64 `json:"header_opk_id,omitempty"`
+	HeaderN     *int   `json:"header_n,omitempty"`
 	EphPub      string `json:"eph_pub,omitempty"`
 }
 
@@ -667,7 +673,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, match_id, sender_id, seq, client_ts, ciphertext, nonce, frank_sig, created_at, header_dh_pub, header_pn, header_opk_id, eph_pub
+		SELECT id, match_id, sender_id, seq, client_ts, ciphertext, nonce, frank_sig, created_at, header_dh_pub, header_pn, header_opk_id, eph_pub, header_n
 		FROM chat_envelopes WHERE match_id = $1 AND recipient_id = $2
 		ORDER BY created_at, id`, matchID, userID)
 	if err != nil {
@@ -684,8 +690,9 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		var headerPN sql.NullInt64
 		var headerOPK sql.NullInt64
 		var ephPub sql.NullString
+		var headerN sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.MatchID, &item.SenderID, &item.Seq,
-			&clientTS, &ct, &nonce, &sig, &created, &headerDH, &headerPN, &headerOPK, &ephPub); err != nil {
+			&clientTS, &ct, &nonce, &sig, &created, &headerDH, &headerPN, &headerOPK, &ephPub, &headerN); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
@@ -702,6 +709,10 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		}
 		if ephPub.Valid {
 			item.EphPub = ephPub.String
+		}
+		if headerN.Valid {
+			n := int(headerN.Int64)
+			item.HeaderN = &n
 		}
 		item.ClientTS = clientTS.UTC().Format(time.RFC3339Nano)
 		item.CreatedAt = created.UTC().Format(time.RFC3339Nano)

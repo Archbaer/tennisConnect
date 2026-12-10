@@ -212,3 +212,16 @@ describe('server-id one-time prekey mapping (#52 regression)', () => {
     expect(new TextDecoder().decode(opened)).toBe('by server id');
   });
 });
+
+describe('skip bounds (#66)', () => {
+  it('rejects absurd message-number jumps instead of looping', async () => {
+    if (!(await ready())) return;
+    const { init, resp } = await established();
+    const aState = init.state;
+    const bState = resp.state;
+    const sealed = await ratchetSeal(aState, new TextEncoder().encode('bounded'));
+    await expect(
+      ratchetOpen(bState, { ...sealed.header, n: 5000000 }, sealed.ciphertext, sealed.nonce)
+    ).rejects.toThrow(/too large/);
+  });
+});
