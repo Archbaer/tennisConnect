@@ -29,6 +29,7 @@
     skill_tolerance: initial?.skill_tolerance ?? 1,
     competitiveness: initial?.competitiveness ?? '',
     format: initial?.format ?? '',
+    chat_enabled: initial?.chat_enabled ?? false,
     availability: initial?.availability?.length ? initial.availability : defaults,
     instagram_handle: initial?.instagram_handle ?? ''
   };
@@ -74,6 +75,7 @@
           ranking: form.ranking || null,
           competitiveness: form.competitiveness || null,
           format: form.format || null,
+          chat_enabled: Boolean(form.chat_enabled),
           instagram_handle: form.instagram_handle || null,
           availability: form.availability.map((slot) => ({
             weekday: Number(slot.weekday),
@@ -147,6 +149,14 @@
   <label>
     Ranking (optional, self-reported)
     <input class="form-control" maxlength="50" bind:value={form.ranking} />
+  </label>
+
+  <label class="form-check">
+    <input class="form-check-input" type="checkbox" name="chat_enabled" bind:checked={form.chat_enabled} />
+    <span class="form-check-label">
+      In-app chat (optional, off by default). End-to-end encrypted, both players must agree.
+      Read the <a href="/chat-policy">chat privacy document</a> first.
+    </span>
   </label>
 
   <label>

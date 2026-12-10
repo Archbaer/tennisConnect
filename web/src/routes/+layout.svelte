@@ -7,6 +7,7 @@
   import '../app.css';
   import { online, watchConnectivity } from '#lib/offline';
   import { unrevealedMatches } from '#lib/matchState';
+  import { apiJSON } from '#lib/api';
   import { loadSession, session } from '#lib/session';
   import { initTheme, theme, toggleTheme } from '#lib/theme';
   import Toaster from '#lib/Toaster.svelte';
@@ -18,6 +19,20 @@
   const tabRoutes = ['/dashboard', '/discover', '/matches', '/profile', '/settings'];
 
   let signedIn = $derived($session === 'signed-in');
+  let watchlisted = $state(false);
+
+  async function loadSafetyNotice() {
+    try {
+      const notice = await apiJSON<{ watchlisted: boolean }>('/api/v1/account/safety-notice');
+      watchlisted = Boolean(notice.watchlisted);
+    } catch {
+      watchlisted = false;
+    }
+  }
+
+  $effect(() => {
+    if (signedIn) void loadSafetyNotice();
+  });
   let pageTitle = $derived(titleFor(page.url.pathname));
   let sectionTitle = $derived(sectionFor(page.url.pathname));
   let activeTab = $derived(tabRoutes.findIndex((route) => isActive(route)));
@@ -204,6 +219,12 @@
       </div>
       <div class="net-line" aria-hidden="true"></div>
     </header>
+
+    {#if watchlisted}
+      <div class="alert alert-warning offline-banner" role="alert">
+        Your account is watchlisted after a proven safety report. A second proven report will delete the account. See <a href="/chat-policy">chat safety</a>.
+      </div>
+    {/if}
 
     {#if !$online}
       <div class="offline-banner" role="status" aria-live="polite">

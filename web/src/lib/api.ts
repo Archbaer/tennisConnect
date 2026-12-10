@@ -64,6 +64,7 @@ export type Profile = {
   skill_tolerance: 0 | 1;
   competitiveness?: string | null;
   format?: string | null;
+  chat_enabled?: boolean;
   availability: Availability[];
   instagram_handle?: string | null;
   age?: number;
@@ -114,6 +115,27 @@ export type Match = {
   has_instagram: boolean;
   revealed: boolean;
   photo_urls: string[];
+  chat_state?: 'none' | 'requested' | 'active' | 'declined';
+  chat_requested_by?: string;
+};
+
+export type ChatIdentity = {
+  user_id: string;
+  encryption_public_key: string;
+  signing_public_key: string;
+  fingerprint: string;
+};
+
+export type ChatEnvelope = {
+  id: string;
+  match_id: string;
+  sender_id: string;
+  seq: number;
+  client_ts: string;
+  ciphertext_b64: string;
+  nonce_b64: string;
+  frank_sig_b64: string;
+  created_at: string;
 };
 
 export type Report = {

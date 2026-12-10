@@ -142,6 +142,29 @@ func (s *Service) PublishIdentity(w http.ResponseWriter, r *http.Request, userID
 	})
 }
 
+// OwnIdentity serves GET /api/v1/chat/identity/me: the caller's own
+// user id + fingerprint (404 shape {"exists":false} semantics via
+// fingerprint empty) so the client can detect an existing setup.
+func (s *Service) OwnIdentity(w http.ResponseWriter, r *http.Request, userID string) {
+	httpapi.PreventCaching(w)
+	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
+	defer cancel()
+	var encPub, signPub, print sql.NullString
+	_ = s.DB.QueryRowContext(ctx,
+		"SELECT encryption_public_key, signing_public_key, fingerprint FROM identity_keys WHERE user_id = $1",
+		userID).Scan(&encPub, &signPub, &print)
+	response := map[string]any{
+		"user_id": userID,
+		"exists":  print.Valid,
+	}
+	if print.Valid {
+		response["encryption_public_key"] = encPub.String
+		response["signing_public_key"] = signPub.String
+		response["fingerprint"] = print.String
+	}
+	httpapi.WriteJSON(w, http.StatusOK, response)
+}
+
 // GetIdentity serves GET /api/v1/chat/identity/{userId}. Only users who
 // share a match may fetch each other's public keys.
 func (s *Service) GetIdentity(w http.ResponseWriter, r *http.Request, userID string) {

@@ -129,7 +129,11 @@
                   </td>
                   <td data-label="Matched"><span class="matched-line"><span class="mobile-only">Matched</span>{' '}<span class="matched-value">{relativeDate(match.matched_at)}</span></span></td>
                   <td data-label="Status">
-                    {#if !match.revealed}
+                    {#if match.chat_state === 'requested'}
+                      <span class="chip optic">Chat requested</span>
+                    {:else if match.chat_state === 'active'}
+                      <span class="chip success">Chat on</span>
+                    {:else if !match.revealed}
                       <span class="chip optic">New match</span>
                     {:else}
                       <span class="chip success">Revealed</span>
