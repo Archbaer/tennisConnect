@@ -141,20 +141,25 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 
 	// Snap stored points to a coarse (~1 mile) grid before persisting so
 	// distance probes cannot trilaterate exact home coordinates (#60).
+	snappedLat, snappedLon := snapCoord(point.Latitude), snapCoord(point.Longitude)
 	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO locations (user_id, home, home_area_label)
-		VALUES ($1, ST_SetSRID(ST_MakePoint(round($2::numeric / 0.014) * 0.014, round($3::numeric / 0.014) * 0.014), 4326)::geography, $4)
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (user_id) DO UPDATE SET
-			home = EXCLUDED.home,
+			home_lat = EXCLUDED.home_lat,
+			home_lon = EXCLUDED.home_lon,
 			home_area_label = EXCLUDED.home_area_label,
 			updated_at = now()`,
-		userID, point.Longitude, point.Latitude, label)
+		userID, snappedLat, snappedLon, label)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, homeResponse{AreaLabel: label})
 }
+
+// snapCoord rounds a coordinate to the ~1-mile privacy grid (see Put).
+func snapCoord(v float64) float64 { return math.Round(v/0.014) * 0.014 }
 
 // Get returns only labels and dates so a client can restore its header after reload.
 func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
@@ -246,17 +251,18 @@ func (s *Service) PutTravel(w http.ResponseWriter, r *http.Request, userID strin
 	}
 
 	var expiresAt time.Time
+	snappedLat, snappedLon := snapCoord(point.Latitude), snapCoord(point.Longitude)
 	err = s.DB.QueryRowContext(ctx, `
-		INSERT INTO locations (user_id, home, home_area_label, travel, travel_area_label, travel_expires_at)
-		VALUES ($1, ST_SetSRID(ST_MakePoint(round($2::numeric / 0.014) * 0.014, round($3::numeric / 0.014) * 0.014), 4326)::geography, $4,
-			ST_SetSRID(ST_MakePoint(round($2::numeric / 0.014) * 0.014, round($3::numeric / 0.014) * 0.014), 4326)::geography, $4, now() + make_interval(days => $5))
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label, travel_lat, travel_lon, travel_area_label, travel_expires_at)
+		VALUES ($1, $2, $3, $4, $2, $3, $4, now() + make_interval(days => $5))
 		ON CONFLICT (user_id) DO UPDATE SET
-			travel = EXCLUDED.travel,
+			travel_lat = EXCLUDED.travel_lat,
+			travel_lon = EXCLUDED.travel_lon,
 			travel_area_label = EXCLUDED.travel_area_label,
 			travel_expires_at = EXCLUDED.travel_expires_at,
 			updated_at = now()
 		RETURNING travel_expires_at`,
-		userID, point.Longitude, point.Latitude, label, days).Scan(&expiresAt)
+		userID, snappedLat, snappedLon, label, days).Scan(&expiresAt)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -279,7 +285,7 @@ func (s *Service) DeleteTravel(w http.ResponseWriter, r *http.Request, userID st
 	defer cancel()
 	if _, err := s.DB.ExecContext(ctx, `
 		UPDATE locations
-		SET travel = NULL, travel_area_label = NULL, travel_expires_at = NULL, updated_at = now()
+		SET travel_lat = NULL, travel_lon = NULL, travel_area_label = NULL, travel_expires_at = NULL, updated_at = now()
 		WHERE user_id = $1`, userID); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -31,6 +32,15 @@ const (
 	photoExpiry   = 5 * time.Minute
 	requestBudget = 10 * time.Second
 )
+
+// latDeltaDegrees converts a radius in miles to a latitude delta in degrees
+// (bbox prefilter for candidateQuery; longitude delta scales by 1/cos(lat) in SQL).
+func latDeltaDegrees(radiusMiles int) float64 {
+	// 1.001: the bbox is only a prefilter and must be a strict superset of
+	// the haversine circle (exact eastward Δλ slightly exceeds the linear
+	// 1/cos approximation); the exact distance filter runs in SQL afterwards.
+	return float64(radiusMiles) * metresPerMile / 6371000 * 180 / math.Pi * 1.001
+}
 
 // Presigner issues a short-lived URL for one approved photo object. It is a
 // narrow interface so discovery never depends on the storage implementation.
@@ -58,16 +68,15 @@ type pageCursor struct {
 }
 
 // The discovery page uses two mutually exclusive location branches so both
-// GiST indexes are usable. A live travel destination wins; otherwise home.
+// lat/lon indexes are usable. A live travel destination wins; otherwise home.
 // Exclusions are evaluated here, not in the client: a block in either
 // direction, an existing match, and any target the viewer already reacted to
 // are all removed server-side.
 const candidateQuery = `
 WITH viewer AS (
-	SELECT CASE
-		WHEN travel IS NOT NULL AND travel_expires_at > now() THEN travel
-		ELSE home
-	END AS point
+	SELECT
+		CASE WHEN travel_lat IS NOT NULL AND travel_expires_at > now() THEN travel_lat ELSE home_lat END AS lat,
+		CASE WHEN travel_lon IS NOT NULL AND travel_expires_at > now() THEN travel_lon ELSE home_lon END AS lon
 	FROM locations
 	WHERE user_id = $1
 ),
@@ -82,26 +91,33 @@ viewer_slots AS MATERIALIZED (
 	SELECT weekday, start_time, end_time FROM availability WHERE profile_id = $1
 ),
 effective AS (
-	SELECT l.user_id, l.travel AS point
-	FROM locations l
-	WHERE l.travel IS NOT NULL
+	SELECT l.user_id, l.travel_lat AS lat, l.travel_lon AS lon
+	FROM locations l, viewer v
+	WHERE l.travel_lat IS NOT NULL
 		AND l.travel_expires_at > now()
-		AND ST_DWithin(l.travel, (SELECT point FROM viewer), $2)
+		AND l.travel_lat BETWEEN v.lat - $7 AND v.lat + $7
+		AND l.travel_lon BETWEEN v.lon - $7 / GREATEST(cos(radians(v.lat)), 0.01) AND v.lon + $7 / GREATEST(cos(radians(v.lat)), 0.01)
 		AND ($6::uuid IS NULL OR l.user_id = $6)
 	UNION ALL
-	SELECT l.user_id, l.home
-	FROM locations l
-	WHERE NOT (l.travel IS NOT NULL AND l.travel_expires_at > now())
-		AND ST_DWithin(l.home, (SELECT point FROM viewer), $2)
+	SELECT l.user_id, l.home_lat, l.home_lon
+	FROM locations l, viewer v
+	WHERE NOT (l.travel_lat IS NOT NULL AND l.travel_expires_at > now())
+		AND l.home_lat BETWEEN v.lat - $7 AND v.lat + $7
+		AND l.home_lon BETWEEN v.lon - $7 / GREATEST(cos(radians(v.lat)), 0.01) AND v.lon + $7 / GREATEST(cos(radians(v.lat)), 0.01)
 		AND ($6::uuid IS NULL OR l.user_id = $6)
 ),
 scored AS (
-	SELECT e.user_id,
-		CASE
-			WHEN ST_Distance(e.point, (SELECT point FROM viewer)) < 1609.344 THEN 0
-			ELSE ceil(ST_Distance(e.point, (SELECT point FROM viewer)) / 1609.344)::int
-		END AS display_miles
-	FROM effective e
+	SELECT d.user_id,
+		CASE WHEN d.dist_m < 1609.344 THEN 0 ELSE ceil(d.dist_m / 1609.344)::int END AS display_miles
+	FROM (
+		SELECT e.user_id,
+			2 * 6371000 * asin(sqrt(least(1,
+				power(sin(radians(e.lat - (SELECT lat FROM viewer)) / 2), 2)
+				+ cos(radians((SELECT lat FROM viewer))) * cos(radians(e.lat))
+				* power(sin(radians(e.lon - (SELECT lon FROM viewer)) / 2), 2)))) AS dist_m
+		FROM effective e
+	) d
+	WHERE d.dist_m <= $2
 )
 SELECT s.user_id, s.display_miles, p.display_name, p.gender, p.skill_level, p.bio, u.birth_date, p.competitiveness, p.format
 FROM scored s
@@ -362,7 +378,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		cursorUser = request.cursor.userID
 	}
 	rows, err := tx.QueryContext(ctx, candidateQuery,
-		userID, float64(request.radius)*metresPerMile, cursorMiles, cursorUser, request.limit+1, nil)
+		userID, float64(request.radius)*metresPerMile, cursorMiles, cursorUser, request.limit+1, nil, latDeltaDegrees(request.radius))
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -481,7 +497,7 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 	}
 
 	rows, err := tx.QueryContext(ctx, candidateQuery,
-		userID, float64(radius)*metresPerMile, nil, nil, 1, targetID)
+		userID, float64(radius)*metresPerMile, nil, nil, 1, targetID, latDeltaDegrees(radius))
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return

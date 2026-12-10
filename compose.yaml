@@ -1,8 +1,6 @@
 services:
   database:
-    image: postgis/postgis:18-3.7
-    # ponytail: AMD64 emulation on Apple Silicon; use an ARM64 image for native performance.
-    platform: linux/amd64
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: tennisconnect
       POSTGRES_USER: tennisconnect

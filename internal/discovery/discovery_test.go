@@ -158,9 +158,9 @@ func insertProfileRow(t *testing.T, userID, name, gender, skill, genderPref stri
 func insertHomeAt(t *testing.T, userID string, metres float64) {
 	t.Helper()
 	mustExec(t, `
-		INSERT INTO locations (user_id, home, home_area_label)
-		VALUES ($1, ST_Project(ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4::float8, 0::float8), 'Area')
-		ON CONFLICT (user_id) DO UPDATE SET home = EXCLUDED.home`,
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
+		VALUES ($1, $3, ($2 + 2 * asin(least(1, sin($4::float8 / 2 / 6371000) / cos(radians($3)))) * 180 / pi()), 'Area')
+		ON CONFLICT (user_id) DO UPDATE SET home_lat = EXCLUDED.home_lat, home_lon = EXCLUDED.home_lon`,
 		userID, londonLongitude, londonLatitude, metres)
 }
 
@@ -168,7 +168,7 @@ func insertTravelAt(t *testing.T, userID string, metres float64, expiry string) 
 	t.Helper()
 	query := fmt.Sprintf(`
 		UPDATE locations
-		SET travel = ST_Project(ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4::float8, 0::float8),
+		SET travel_lat = $3, travel_lon = ($2 + 2 * asin(least(1, sin($4::float8 / 2 / 6371000) / cos(radians($3)))) * 180 / pi()),
 			travel_area_label = 'Travel',
 			travel_expires_at = %s
 		WHERE user_id = $1`, expiry)
@@ -332,9 +332,10 @@ func effectiveMiles(t *testing.T, viewerID, candidateID string) int {
 	err := testutil.DB.QueryRow(`
 		SELECT CASE WHEN d < 1609.344 THEN 0 ELSE ceil(d / 1609.344)::int END
 		FROM (
-			SELECT ST_Distance(
-				CASE WHEN c.travel IS NOT NULL AND c.travel_expires_at > now() THEN c.travel ELSE c.home END,
-				v.home) AS d
+			SELECT 2 * 6371000 * asin(sqrt(least(1,
+				power(sin(radians((CASE WHEN c.travel_lat IS NOT NULL AND c.travel_expires_at > now() THEN c.travel_lat ELSE c.home_lat END) - v.home_lat) / 2), 2)
+				+ cos(radians(v.home_lat)) * cos(radians(CASE WHEN c.travel_lat IS NOT NULL AND c.travel_expires_at > now() THEN c.travel_lat ELSE c.home_lat END))
+				* power(sin(radians((CASE WHEN c.travel_lon IS NOT NULL AND c.travel_expires_at > now() THEN c.travel_lon ELSE c.home_lon END) - v.home_lon) / 2), 2)))) AS d
 			FROM locations c, locations v
 			WHERE c.user_id = $1 AND v.user_id = $2
 		) distances`, candidateID, viewerID).Scan(&miles)
@@ -756,7 +757,7 @@ func TestDiscoveryRadiusAndDistance(t *testing.T) {
 	}
 	names := cardNames(page)
 	if !contains(names, "edge") || !contains(names, "near") {
-		t.Fatalf("ST_DWithin boundary excluded an in-radius candidate: %v", names)
+		t.Fatalf("radius boundary excluded an in-radius candidate: %v", names)
 	}
 	if contains(names, "outside") || contains(names, "far") {
 		t.Fatalf("out-of-radius candidate returned: %v", names)

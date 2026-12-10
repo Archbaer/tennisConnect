@@ -161,7 +161,7 @@ func storedHomeLabel(t *testing.T, userID string) string {
 func storedCoordinates(t *testing.T, userID string) (float64, float64) {
 	t.Helper()
 	var latitude, longitude float64
-	if err := testutil.DB.QueryRow("SELECT ST_Y(home::geometry), ST_X(home::geometry) FROM locations WHERE user_id = $1", userID).Scan(&latitude, &longitude); err != nil {
+	if err := testutil.DB.QueryRow("SELECT home_lat, home_lon FROM locations WHERE user_id = $1", userID).Scan(&latitude, &longitude); err != nil {
 		t.Fatalf("read stored home coordinates: %v", err)
 	}
 	return latitude, longitude

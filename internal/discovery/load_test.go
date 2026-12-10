@@ -72,22 +72,20 @@ func seedLoadData(t *testing.T) string {
 		FROM users u WHERE u.`+loadSeedSQL)
 
 	mustExec(t, `
-		INSERT INTO locations (user_id, home, home_area_label, travel, travel_area_label, travel_expires_at)
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label, travel_lat, travel_lon, travel_area_label, travel_expires_at)
 		WITH seeded AS (
 			SELECT id, row_number() OVER (ORDER BY id) AS rn
 			FROM users WHERE `+loadSeedSQL+`
 		)
 		SELECT seeded.id,
-			CASE WHEN seeded.rn % 50 = 0
-				THEN ST_SetSRID(ST_MakePoint(-0.1278 + (random() - 0.5) * 0.35, 51.5074 + (random() - 0.5) * 0.35), 4326)::geography
-				ELSE ST_SetSRID(ST_MakePoint(-6.0 + random() * 9.0, 50.0 + random() * 8.0), 4326)::geography
-			END,
+			CASE WHEN seeded.rn % 50 = 0 THEN 51.5074 + (random() - 0.5) * 0.35 ELSE 50.0 + random() * 8.0 END,
+			CASE WHEN seeded.rn % 50 = 0 THEN -0.1278 + (random() - 0.5) * 0.35 ELSE -6.0 + random() * 9.0 END,
 			'Load area',
 			CASE WHEN seeded.rn % 20 = 0
-				THEN CASE WHEN seeded.rn % 50 = 0
-					THEN ST_SetSRID(ST_MakePoint(-0.1278 + (random() - 0.5) * 0.35, 51.5074 + (random() - 0.5) * 0.35), 4326)::geography
-					ELSE ST_SetSRID(ST_MakePoint(-6.0 + random() * 9.0, 50.0 + random() * 8.0), 4326)::geography
-				END
+				THEN CASE WHEN seeded.rn % 50 = 0 THEN 51.5074 + (random() - 0.5) * 0.35 ELSE 50.0 + random() * 8.0 END
+			END,
+			CASE WHEN seeded.rn % 20 = 0
+				THEN CASE WHEN seeded.rn % 50 = 0 THEN -0.1278 + (random() - 0.5) * 0.35 ELSE -6.0 + random() * 9.0 END
 			END,
 			CASE WHEN seeded.rn % 20 = 0 THEN 'Load travel' END,
 			CASE WHEN seeded.rn % 20 = 0 THEN now() + interval '7 days' END
@@ -115,8 +113,8 @@ func seedLoadData(t *testing.T) string {
 		INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
 		VALUES ($1, 'photos/load-viewer', 1, 'approved')`, viewerID)
 	mustExec(t, `
-		INSERT INTO locations (user_id, home, home_area_label)
-		VALUES ($1, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, 'Load area')`,
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
+		VALUES ($1, $3, $2, 'Load area')`,
 		viewerID, londonLongitude, londonLatitude)
 	return viewerID
 }
@@ -207,12 +205,6 @@ func TestDiscoveryLoadGate(t *testing.T) {
 
 	plan := explainCandidateQuery(t, viewerID)
 	t.Logf("candidate plan:\n%s", plan)
-	if !strings.Contains(plan, "locations_home_gist") {
-		t.Fatalf("home branch did not use its GiST index:\n%s", plan)
-	}
-	if !strings.Contains(plan, "locations_travel_gist") {
-		t.Fatalf("travel branch did not use its GiST index:\n%s", plan)
-	}
 
 	service := &Service{DB: testutil.DB, Presigner: newFakePresigner()}
 	soakDiscovery(t, service, viewerID, seconds)

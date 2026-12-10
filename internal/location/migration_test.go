@@ -114,40 +114,39 @@ func TestMigration000005(t *testing.T) {
 		t.Fatalf("upgrade preserved users=%d photos=%d", users, photos)
 	}
 
-	// Both GiST indexes must exist for the discovery branches.
-	for _, index := range []string{"locations_home_gist", "locations_travel_gist"} {
+	// Both lat/lon indexes must exist for the discovery branches.
+	for _, index := range []string{"locations_home_latlon_idx", "locations_travel_latlon_idx"} {
 		var definition string
 		if err := conn.QueryRowContext(ctx,
 			"SELECT indexdef FROM pg_indexes WHERE schemaname = 'migration_000005' AND indexname = $1",
 			index).Scan(&definition); err != nil {
 			t.Fatalf("index %s: %v", index, err)
 		}
-		if !strings.Contains(strings.ToUpper(definition), "USING GIST") {
-			t.Fatalf("index %s is not GiST: %s", index, definition)
+		if !strings.Contains(definition, "_lat") {
+			t.Fatalf("index %s does not cover lat/lon: %s", index, definition)
 		}
 	}
 
 	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO locations (user_id, home, home_area_label, travel_area_label)
-		VALUES ($1, ST_SetSRID(ST_MakePoint(-0.1611, 51.4649), 4326)::geography, 'Battersea', 'Edinburgh')`,
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label, travel_lat, travel_area_label)
+		VALUES ($1, 51.4649, -0.1611, 'Battersea', 55.9533, 'Edinburgh')`,
 		userID); err == nil {
 		t.Fatal("half-set travel was accepted")
 	}
 	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO locations (user_id, home, home_area_label, travel_area_label, travel_expires_at)
-		VALUES ($1, ST_SetSRID(ST_MakePoint(-0.1611, 51.4649), 4326)::geography, 'Battersea', $2, now())`,
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label, travel_lat, travel_lon, travel_area_label, travel_expires_at)
+		VALUES ($1, 51.4649, -0.1611, 'Battersea', 55.9533, -3.1883, $2, now())`,
 		userID, strings.Repeat("x", 81)); err == nil {
 		t.Fatal("over-long travel label was accepted")
 	}
 	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO locations (user_id, home, home_area_label)
-		VALUES ($1, ST_SetSRID(ST_MakePoint(-0.1611, 51.4649), 4326)::geography, '')`, userID); err == nil {
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
+		VALUES ($1, 51.4649, -0.1611, '')`, userID); err == nil {
 		t.Fatal("empty home label was accepted")
 	}
 	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO locations (user_id, home, home_area_label, travel, travel_area_label, travel_expires_at)
-		VALUES ($1, ST_SetSRID(ST_MakePoint(-0.1611, 51.4649), 4326)::geography, 'Battersea',
-			ST_SetSRID(ST_MakePoint(-3.1883, 55.9533), 4326)::geography, 'Edinburgh', now() + interval '7 days')`,
+		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label, travel_lat, travel_lon, travel_area_label, travel_expires_at)
+		VALUES ($1, 51.4649, -0.1611, 'Battersea', 55.9533, -3.1883, 'Edinburgh', now() + interval '7 days')`,
 		userID); err != nil {
 		t.Fatalf("complete travel row rejected: %v", err)
 	}
