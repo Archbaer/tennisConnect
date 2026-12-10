@@ -141,7 +141,7 @@
             href="/matches"
           >
             <i class="bi bi-people" aria-hidden="true"></i>
-            <span>Matches{#if $unrevealedMatches > 0}<span class="visually-hidden">, new match</span>{/if}</span>
+            <span>Matches{#if $unrevealedMatches > 0}, new match{/if}</span>
             {#if $unrevealedMatches > 0}
               <span class="nav-count" aria-hidden="true">{$unrevealedMatches}</span>
             {/if}
@@ -264,7 +264,7 @@
       </a>
       <a href="/matches" class:active={isActive('/matches')} aria-current={isActive('/matches') ? 'page' : undefined}>
         <i class="bi bi-people" aria-hidden="true"></i>
-        <span>Matches{#if $unrevealedMatches > 0}<span class="visually-hidden">, new match</span>{/if}</span>
+        <span>Matches{#if $unrevealedMatches > 0}, new match{/if}</span>
       </a>
       <a href="/profile" class:active={isActive('/profile')} aria-current={isActive('/profile') ? 'page' : undefined}>
         <i class="bi bi-person" aria-hidden="true"></i>
