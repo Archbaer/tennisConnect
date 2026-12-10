@@ -563,7 +563,11 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 	}
 	hash := sha256.Sum256(ciphertext)
 	hasHeader := input.HeaderDHpub != ""
-	verifyPayload := frankMessage(input.MatchID, userID, input.Seq, input.ClientTS, hash[:])
+	// Canonicalize exactly as stored/relayed so receipts verify later (#56):
+	// match id lowercased, timestamp as UTC RFC3339Nano.
+	canonMatchID := strings.ToLower(input.MatchID)
+	canonTS := clientTS.UTC().Format(time.RFC3339Nano)
+	verifyPayload := frankMessage(canonMatchID, userID, input.Seq, canonTS, hash[:])
 	if hasHeader {
 		pn := 0
 		if input.HeaderPN != nil {
@@ -573,7 +577,7 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 			httpapi.WriteError(w, http.StatusBadRequest, "invalid envelope")
 			return
 		}
-		verifyPayload = frankMessageV2(input.MatchID, userID, input.Seq, input.ClientTS, hash[:], input.HeaderDHpub, pn)
+		verifyPayload = frankMessageV2(canonMatchID, userID, input.Seq, canonTS, hash[:], input.HeaderDHpub, pn)
 	}
 	if !ed25519.Verify(ed25519.PublicKey(signPub), verifyPayload, sig) {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid envelope signature")
@@ -617,7 +621,11 @@ func (s *Service) Send(w http.ResponseWriter, r *http.Request, userID string) {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO chat_franking (match_id, sender_id, recipient_id, seq, client_ts, ciphertext_hash, frank_sig)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		ON CONFLICT (match_id, sender_id, seq) DO NOTHING`,
+		ON CONFLICT (match_id, sender_id, seq) DO UPDATE SET
+			ciphertext_hash = EXCLUDED.ciphertext_hash,
+			frank_sig = EXCLUDED.frank_sig,
+			client_ts = EXCLUDED.client_ts,
+			recipient_id = EXCLUDED.recipient_id`,
 		input.MatchID, userID, row.otherID, input.Seq, clientTS, hash[:], sig); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return

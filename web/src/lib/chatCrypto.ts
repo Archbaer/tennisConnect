@@ -345,7 +345,7 @@ export async function sealMessage(args: {
     padEnvelope(args.text) as BufferSource,
   );
   const ciphertext = new Uint8Array(sealed);
-  const clientTs = new Date().toISOString();
+  const clientTs = canonFrankTs(new Date().toISOString());
   const hash = await sha256(ciphertext);
   const payload = frankPayload(args.matchId, args.senderId, args.seq, clientTs, hash);
   const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', args.unlocked.signingPrivate, payload as BufferSource));
@@ -370,6 +370,14 @@ export async function openMessage(args: {
   return unpadEnvelope(new Uint8Array(opened));
 }
 
+// Canonical frank timestamp: UTC ISO with trailing fractional zeros
+// trimmed, matching Go time.Format(time.RFC3339Nano) exactly (#56).
+export function canonFrankTs(iso: string): string {
+  // Go RFC3339Nano trims trailing zeros in the fraction (and drops the
+  // fraction entirely when zero). ISO inputs carry milliseconds.
+  return iso.replace(/\.(\d*?)0+Z$/, '.$1Z').replace(/\.Z$/, 'Z');
+}
+
 function frankPayload(
   matchId: string,
   senderId: string,
@@ -377,7 +385,7 @@ function frankPayload(
   clientTs: string,
   ciphertextHash: Uint8Array,
 ): Uint8Array {
-  const tail = new TextEncoder().encode(`|${matchId}|${senderId}|${seq}|${clientTs}`);
+  const tail = new TextEncoder().encode(`|${matchId.toLowerCase()}|${senderId}|${seq}|${canonFrankTs(clientTs)}`);
   const out = new Uint8Array(ciphertextHash.length + tail.length);
   out.set(ciphertextHash);
   out.set(tail, ciphertextHash.length);
