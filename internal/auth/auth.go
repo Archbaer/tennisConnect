@@ -67,6 +67,30 @@ func newToken() (string, [32]byte, error) {
 // EncryptEmail encrypts an address with the domain-separated e-mail key.
 func EncryptEmail(email string, key []byte) ([]byte, error) { return encryptEmail(email, key) }
 
+// DecryptEmail reverses EncryptEmail (AES-GCM, nonce-prefixed) for
+// server-initiated mail to an existing account, e.g. chat notifications.
+func DecryptEmail(encrypted, key []byte) (string, error) {
+	if len(key) != 32 {
+		return "", errors.New("email encryption key must be 32 bytes")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", errors.New("could not configure email encryption")
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", errors.New("could not configure email encryption")
+	}
+	if len(encrypted) < gcm.NonceSize() {
+		return "", errors.New("could not decrypt email")
+	}
+	plain, err := gcm.Open(nil, encrypted[:gcm.NonceSize()], encrypted[gcm.NonceSize():], []byte("email-v1"))
+	if err != nil {
+		return "", errors.New("could not decrypt email")
+	}
+	return string(plain), nil
+}
+
 func encryptEmail(email string, key []byte) ([]byte, error) {
 	if len(key) != 32 {
 		return nil, errors.New("email encryption key must be 32 bytes")
