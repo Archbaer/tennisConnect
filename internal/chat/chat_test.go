@@ -376,3 +376,54 @@ func TestSendAcceptsRatchetHeaderAndVerifiesV2Franking(t *testing.T) {
 		t.Fatalf("stored header dh=%q pn=%d", dhPub, pn)
 	}
 }
+
+func TestSendResendAfterAckReplacesFrankingReceipt(t *testing.T) {
+	svc := newTestChat(t)
+	matchID, a, b, signPriv := activeChat(t, svc)
+	sendOne := func(ciphertext string) int {
+		hash := sha256.Sum256([]byte(ciphertext))
+		sig := ed25519.Sign(signPriv, frankMessage(matchID, a, 0, "2026-12-10T00:00:00.500Z", hash[:]))
+		body := fmt.Sprintf(`{"match_id":%q,"seq":0,"client_ts":"2026-12-10T00:00:00.500Z","ciphertext_b64":%q,"nonce_b64":%q,"frank_sig_b64":%q}`,
+			matchID,
+			base64.RawURLEncoding.EncodeToString([]byte(ciphertext)),
+			base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 12)),
+			base64.RawURLEncoding.EncodeToString(sig))
+		return chatCall(svc.Send, a, http.MethodPost, "/api/v1/chat/messages", body).Code
+	}
+	// Note: client signs canonical (.5Z) form? frankMessage here signs raw ts
+	// with trailing zeros kept via .500Z — server canonicalizes to .5Z, so
+	// sign canonical directly:
+	sendCanon := func(ciphertext string) int {
+		hash := sha256.Sum256([]byte(ciphertext))
+		sig := ed25519.Sign(signPriv, frankMessage(matchID, a, 0, "2026-12-10T00:00:00.5Z", hash[:]))
+		body := fmt.Sprintf(`{"match_id":%q,"seq":0,"client_ts":"2026-12-10T00:00:00.500Z","ciphertext_b64":%q,"nonce_b64":%q,"frank_sig_b64":%q}`,
+			matchID,
+			base64.RawURLEncoding.EncodeToString([]byte(ciphertext)),
+			base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 12)),
+			base64.RawURLEncoding.EncodeToString(sig))
+		return chatCall(svc.Send, a, http.MethodPost, "/api/v1/chat/messages", body).Code
+	}
+	_ = sendOne
+	if code := sendCanon("first-ciphertext"); code != http.StatusCreated {
+		t.Fatalf("first send = %d, want 201", code)
+	}
+	var firstHash []byte
+	if err := testutil.DB.QueryRow("SELECT ciphertext_hash FROM chat_franking WHERE match_id = $1 AND sender_id = $2 AND seq = 0", matchID, a).Scan(&firstHash); err != nil {
+		t.Fatal(err)
+	}
+	// Ack (delete envelope) then resend same seq with different ciphertext.
+	if _, err := testutil.DB.Exec("DELETE FROM chat_envelopes WHERE match_id = $1", matchID); err != nil {
+		t.Fatal(err)
+	}
+	if code := sendCanon("second-ciphertext"); code != http.StatusCreated {
+		t.Fatalf("resend = %d, want 201", code)
+	}
+	var secondHash []byte
+	if err := testutil.DB.QueryRow("SELECT ciphertext_hash FROM chat_franking WHERE match_id = $1 AND sender_id = $2 AND seq = 0", matchID, a).Scan(&secondHash); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(firstHash, secondHash) {
+		t.Fatal("franking receipt kept stale hash after same-seq resend (#57)")
+	}
+	_ = b
+}

@@ -89,3 +89,13 @@ describe('franking verification', () => {
     expect(tampered).toBe(false);
   });
 });
+
+describe('canonFrankTs', () => {
+  it('matches Go RFC3339Nano trimming', async () => {
+    const { canonFrankTs } = await import('./chatCrypto');
+    expect(canonFrankTs('2026-12-10T00:00:00.000Z')).toBe('2026-12-10T00:00:00Z');
+    expect(canonFrankTs('2026-12-10T00:00:00.120Z')).toBe('2026-12-10T00:00:00.12Z');
+    expect(canonFrankTs('2026-12-10T00:00:00.123Z')).toBe('2026-12-10T00:00:00.123Z');
+    expect(canonFrankTs('2026-12-10T00:00:00Z')).toBe('2026-12-10T00:00:00Z');
+  });
+});
