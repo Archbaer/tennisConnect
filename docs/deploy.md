@@ -1,89 +1,126 @@
 # Deployment notes
 
-This repository has CI only. Nothing deploys automatically and no production
-credentials are committed. This file records the intended production shape and
-the checks that must pass before launch.
+Single-host shape (specs/005): one VM running `compose.prod.yaml` —
+Caddy (TLS) → Go api (image carries the static SvelteKit build) → vanilla
+PostgreSQL. No managed cloud services, no CD: deploys are manual and
+deliberate. Nothing here auto-deploys `main`.
+
+## Target host
+
+- **Oracle Cloud Always Free, A1 Flex (ARM64)**, home region `uk-london-1`
+  (home region is immutable — choose it once at signup). Initial shape
+  1 OCPU / 6 GB; the allowance (1,500 OCPU-h / 9,000 GB-h per month) also
+  covers 2 OCPU / 12 GB. The stack is budgeted to fit 1 GB RAM regardless.
+- Ubuntu ARM64 with Docker Engine + Compose plugin. No Go/Node toolchains
+  on the host: images are built elsewhere and transferred.
+- Risks accepted: `Out of host capacity` when creating A1 instances (retry
+  across availability domains), and Oracle's idle-instance reclamation for
+  quiet Always Free VMs. Mitigate with an external uptime ping to
+  `/healthz` (also your dead-man's switch). Fallback if reclaimed or
+  unavailable: Hetzner CPX02 (1 CPU / 1 GB, ~€5.49/mo) runs the same stack.
 
 ## Image
 
-`Dockerfile` builds the static SvelteKit site, compiles `cmd/api` with the
-pinned Go toolchain, and copies both into a non-root distroless image. Build it
-locally with:
-
 ```sh
-docker build -t tennis-connect .
+# On a dev machine or CI (never the VM):
+docker buildx build --platform linux/arm64 -t tennis-connect:latest \
+  --output type=docker,dest=tennis-connect-image.tar .
+scp tennis-connect-image.tar compose.prod.yaml Caddyfile
+  VM:/opt/tennis-connect/   # plus migrations/ and scripts/
+docker load -i tennis-connect-image.tar
 ```
 
-The container needs a reachable PostgreSQL/PostGIS database at startup and the
-environment variables documented in `docs/local-development.md`. `WEB_DIR` is already set to
-`/app/web/build`; do not mount over it.
+The image is the existing multi-stage distroless build (~40 MB before the
+S3 SDK removal, smaller now); `WEB_DIR=/app/web/build` is baked in — do not
+mount over it. CI cross-compiles `linux/arm64` and builds the arm64 image
+(`image-arm64` job).
 
-## Target shape
+## First deploy
 
-- Two App Runner instances in `eu-west-2`, behind TLS and a stable domain.
-- Private RDS PostgreSQL with PostGIS, no public endpoint, 30-day point-in-time
-  recovery, RPO 5 minutes and RTO 1 hour.
-- Private S3 bucket: block all public access, TLS-only policy, no public ACL,
-  CORS limited to the app origin and `PUT` plus `content-type`, and a lifecycle
-  rule on `photos/` for orphaned objects.
-- Secrets Manager for `DATABASE_URL`, Resend, Mapbox, Sightengine,
-  `EMAIL_ENCRYPTION_KEY` and `EMAIL_HMAC_KEY`. The last two must stay stable:
-  rotating them makes account lookup and reviewer TOTP secrets unreadable.
-- Least-privilege IAM: the service role reads only its S3 prefix and secret
-  names. No wildcard `*` resource.
-- Logs are structured and redacted. Never log e-mail, tokens, exact coordinates,
-  report details, TOTP codes or provider credentials.
+1. Point the domain's DNS A record at the VM. `TC_DOMAIN` in `.env` must be
+   that name for Caddy automatic HTTPS; `APP_BASE_URL=https://<domain>`.
+2. Create `.env` from `.env.example` on the host, `chmod 600`. Generate the
+   two 32-byte keys once (`openssl rand -base64 32`) and **never rotate
+   them casually**: `EMAIL_ENCRYPTION_KEY` decrypts stored addresses,
+   `EMAIL_HMAC_KEY` backs account lookup and reviewer TOTP. Set a real
+   `RESEND_API_KEY` in production — without it, magic links are logged
+   instead of emailed (staging/local only).
+3. `docker compose -f compose.prod.yaml up -d`. On an empty database volume
+   the Postgres entrypoint applies `migrations/*.sql` in filename order.
+4. Smoke: `curl --fail https://<domain>/healthz` and `curl -o /dev/null -w
+   '%{http_code}' https://<domain>/` (expect `ok`, `200`). Register a test
+   account and leave one photo upload `pending` until a reviewer approves
+   it — photos are reviewer-moderated only now (no Sightengine).
+
+## Upgrades
+
+1. `scripts/backup.sh` first.
+2. Load the new image, then apply any new migration files **in filename
+   order** against the running database (files own their transactions):
+   `docker compose -f compose.prod.yaml exec -T db psql -U "$POSTGRES_USER"
+   -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 < migrations/0000NN_name.sql`
+3. `docker compose -f compose.prod.yaml up -d` and re-run the smoke checks.
+
+## Backups and restore
+
+Nightly (host cron): `scripts/backup.sh` writes `pg_dump` + photo-volume
+tarball to `./backups/` (14-day local retention). **Copy `./backups`
+off-box** (e.g. the Oracle Object Storage 20 GB always-free tier) — the VM
+is a single point of failure. Restore drill:
+
+```sh
+docker compose -f compose.prod.yaml down
+docker volume rm tennis-connect_pgdata tennis-connect_photos
+docker compose -f compose.prod.yaml up -d db   # entrypoint migrates empty DB
+gunzip -c backups/db-<ts>.sql.gz | docker compose -f compose.prod.yaml exec -T db \
+  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1
+tar xzf backups/photos-<ts>.tar.gz -C /var/lib/docker/volumes/tennis-connect_photos/_data
+docker compose -f compose.prod.yaml up -d
+```
+
+Drill this before launch and after any
+backup-script change.
+
+## Runtime shape (1 GB budget)
+
+- Postgres tuned in `compose.prod.yaml`: `shared_buffers=32MB`,
+  `max_connections=25`, `work_mem=4MB`. Go pool MaxOpen=5/MaxIdle=2.
+- Photos live in the `photos` volume (`PHOTO_DIR=/data/photos`), served by
+  the API at `GET /api/v1/photo-file` with HMAC-signed short-lived URLs.
+- Photo moderation is the human reviewer queue; pending photos are
+  invisible in discovery (fail-closed).
+- Logs are structured JSON to stdout (`docker logs`). Never log e-mail,
+  tokens, exact coordinates, report details, TOTP codes or credentials;
+  the unset-Resend log mailer is the one deliberate exception and must not
+  be used in production.
 
 ## Headers
 
-The API sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on
-private responses. The static handler sets `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`, and
-`Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'`.
-SvelteKit adds a build-time hash-based CSP meta tag for scripts, styles, fonts,
-images and connections; `style-src` includes `'unsafe-inline'` for Svelte style
-attributes. Pin the S3 source to the exact production bucket origin. Add HSTS
-only after the production domain is stable; a preload mistake is hard to undo.
-
-## Migrations
-
-Run every file in `migrations/` in filename order with
-`psql -v ON_ERROR_STOP=1` and no `--single-transaction` (the files own their
-transactions). Take a snapshot or verify PITR before a production migration.
-
-## Local verification, 2026-11-26
-
-- CSP enabled in hash mode and verified against both SvelteKit dev and the
-  built static site served by Go: no browser CSP violations, `frame-ancestors`
-  header present, `X-Request-ID` present.
-- Structured JSON request logging verified with request IDs and no query string.
-- Playwright now includes a mobile-Chromium project; desktop and mobile both
-  pass.
-- Short discovery load gate: 500 requests over 10 seconds, p95 25.7 ms, zero
-  errors, 100,000-user seed; the one-hour soak and dense-city capacity remain
-  open.
-- Recovery flow is covered by Go tests; the recovery-only cookie and screen are
-  in place.
+The API sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`
+on private responses. The static handler sets `nosniff`, `no-referrer`, a
+restrictive `Permissions-Policy`, and `Content-Security-Policy:
+frame-ancestors 'none'; base-uri 'none'`. SvelteKit adds a build-time
+hash-based CSP meta tag; `style-src` includes `'unsafe-inline'` for Svelte
+style attributes. Photo URLs are same-origin (`/api/v1/photo-file`), so no
+external image/connect source needs pinning. Add HSTS only after the
+production domain is stable; a preload mistake is hard to undo.
 
 ## Launch gates still open
 
-- The one-hour 50 RPS soak and dense-city discovery capacity were not measured
-  on production-like hardware. The committed local gate is environment-gated.
-- Restore and failover drills for 30-day PITR, RPO 5 minutes and RTO 1 hour have
-  not been run.
-- Accessibility and browser coverage is Chromium plus axe in CI; iOS Safari and
-  Android Chrome still need a manual pass.
-- CD is deliberately deferred. This repository does not deploy `main`.
+- One-hour 50 RPS soak against the 1 GB budget (idle stack measured
+  <600 MB in spec 005 verification; sustained load still unproven).
+- Restore drill above executed once on the real VM.
+- iOS Safari and Android Chrome manual pass (chat crypto especially);
+  CI coverage is Chromium + axe.
+- CD is deliberately deferred. Merging to `main` deploys nothing.
 
-## Local container smoke test
+## Local smoke test (no VM)
 
 ```sh
 docker compose up -d database
 docker build -t tennis-connect .
 docker run --rm -p 8080:8080 --add-host=host.docker.internal:host-gateway \
-  --env-file .env \
-  -e DATABASE_URL='postgres://tennisconnect:local-development-only@host.docker.internal:5432/tennisconnect?sslmode=disable' \
-  -e WEB_DIR=/app/web/build tennis-connect
+  --env-file .env -e WEB_DIR=/app/web/build tennis-connect
 curl --fail http://localhost:8080/healthz
 ```
 

@@ -46,7 +46,9 @@ Weekdays use ISO numbering: Monday 1 through Sunday 7. Times are `Europe/London`
 
 `/process` checks the sanitized image synchronously before answering. A clean photo with one visible, unobstructed face returns `200 {"photo_id":"...","status":"approved"}`. A rejected photo returns `200 {"photo_id":"...","status":"rejected"}`, keeps its row, deletes its object, and exposes no image URL or stated reason; the owner's next upload reuses the freed slot. An inconclusive score returns `200 {"status":"pending"}`: not approved, not visible to anyone, and not retried automatically. A provider timeout, transport error, malformed response, or database failure returns 503 and leaves the photo pending for a manual retry.
 
-Moderation needs `SIGHTENGINE_API_USER` and `SIGHTENGINE_API_SECRET`; set both or neither. With neither, uploads still work but `/process` returns 503 and pending rows are reclaimed after an hour. Each process call sends the EXIF-free, at-most-1600-px JPEG to Sightengine, which the provider bills as up to four operations; only a fully decoded success containing every required field can change a photo's state.
+Moderation is manual: uploads and `/process` always leave the photo
+`pending` for a human reviewer, and discovery only shows `approved` photos.
+Pending rows that are never processed are reclaimed after an hour.
 
 Reject at 0.5 and approve below 0.4 on the safety keys, require a face box of at least 1 % with `obstruction.none` at least 0.5, and reject OCR text that trips the fail-closed contact-detail rule (including 8+ digit numbers such as scoreboards). These thresholds are product policy, not vendor guidance.
 
@@ -54,7 +56,7 @@ Reject at 0.5 and approve below 0.4 on the safety keys, require a face box of at
 
 ## Location API
 
-All location endpoints require a session and return `Cache-Control: no-store` with `Referrer-Policy: no-referrer`. Coordinates are stored as PostGIS points and are never returned by any endpoint, error, cursor or log.
+All location endpoints require a session and return `Cache-Control: no-store` with `Referrer-Policy: no-referrer`. Coordinates are stored as snapped lat/lon floats on a ~1-mile grid and are never returned by any endpoint, error, cursor or log.
 
 `PUT /api/v1/location` sets the home area and returns `200 {"area_label":"Battersea"}`. The body carries **exactly one** of `{"latitude":51.46,"longitude":-0.16}` (browser position, server-side reverse geocode) or `{"area":"SW11 4NJ" | "Battersea"}` (forward geocode). Requests are UK-only: a non-GB or unresolved area returns 422 and writes nothing; malformed bodies, ranges, or both input forms return 400. Provider timeouts, transport errors, redirects, malformed or oversized responses return 503 and never overwrite the stored area. The stored label comes from the result's own settlement name or its neighbourhood, locality or place context, is trimmed to 1–80 characters, and never contains postcode text; a neighbourhood or place name may legitimately match the typed area.
 
@@ -132,7 +134,7 @@ DISCOVERY_LOAD=1 DISCOVERY_LOAD_SECONDS=60 TEST_DATABASE_URL='postgres://tennisc
   go test ./internal/discovery -run TestDiscoveryLoadGate -v
 ```
 
-It seeds 100,000 representative profiles (2% in a London cluster), prints `EXPLAIN (ANALYZE, BUFFERS)`, asserts both `locations` GiST indexes are used, then soaks at 50 RPS for the configured window. Recorded evidence on the local emulated-AMD64 PostGIS container: 3,000 requests, p95 ≈ 17.5 ms, 0 errors.
+It seeds 100,000 representative profiles (2% in a London cluster), prints `EXPLAIN (ANALYZE, BUFFERS)`, soaks at 50 RPS for the configured window. Recorded evidence on the local container: 3,000 requests, p95 ≈ 17.5 ms, 0 errors.
 
 This does **not** prove the one-hour 50 RPS soak from the plan, production App Runner/RDS latency, or multi-instance behaviour. A dense-city seed (about one in seven rows inside 10 miles) measured 137–450 ms per query and roughly 1.9 s p95 at 50 RPS on the same emulated container, so dense-city capacity is not proven; re-measure on production-like hardware before launch.
 
