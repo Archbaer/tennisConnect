@@ -128,12 +128,9 @@ func (s *Service) Unsubscribe(w http.ResponseWriter, r *http.Request) {
 }
 
 type dueUser struct {
-	userID      string
-	encrypted   []byte
-	lastDigest  sql.NullTime
-	matches     int
-	chatPending int
-	messages    int
+	userID     string
+	encrypted  []byte
+	lastDigest sql.NullTime
 }
 
 // RunDue sends digests when called inside the Monday 09:00 London window.
@@ -160,16 +157,18 @@ func (s *Service) RunDue(ctx context.Context) error {
 	for rows.Next() {
 		var u dueUser
 		if err := rows.Scan(&u.userID, &u.encrypted, &u.lastDigest); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		due = append(due, u)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return err
+	}
 
 	for _, u := range due {
 		if err := s.processOne(ctx, u, nowUTC); err != nil {
