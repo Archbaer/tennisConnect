@@ -33,6 +33,8 @@ type sessionRow struct {
 	StartsAt   time.Time `json:"starts_at"`
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
+	// MyOutcome is the viewer's own reported outcome, when any.
+	MyOutcome *string `json:"my_outcome,omitempty"`
 }
 
 type sessionListResponse struct {
@@ -163,8 +165,10 @@ func (s *Service) ListForMatch(w http.ResponseWriter, r *http.Request, userID st
 		other = low
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, match_id, proposer_id, starts_at, status, created_at
-		FROM play_sessions WHERE match_id = $1 ORDER BY starts_at`, matchID)
+		SELECT ps.id, ps.match_id, ps.proposer_id, ps.starts_at, ps.status, ps.created_at, mo.outcome
+		FROM play_sessions ps
+		LEFT JOIN session_outcomes mo ON mo.session_id = ps.id AND mo.reporter_id = $2
+		WHERE ps.match_id = $1 ORDER BY ps.starts_at`, matchID, userID)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -173,11 +177,15 @@ func (s *Service) ListForMatch(w http.ResponseWriter, r *http.Request, userID st
 	out := sessionListResponse{Sessions: []sessionRow{}}
 	for rows.Next() {
 		var row sessionRow
-		if err := rows.Scan(&row.ID, &row.MatchID, &row.ProposerID, &row.StartsAt, &row.Status, &row.CreatedAt); err != nil {
+		var myOutcome sql.NullString
+		if err := rows.Scan(&row.ID, &row.MatchID, &row.ProposerID, &row.StartsAt, &row.Status, &row.CreatedAt, &myOutcome); err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
 		row.OtherID = other
+		if myOutcome.Valid {
+			row.MyOutcome = &myOutcome.String
+		}
 		out.Sessions = append(out.Sessions, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -318,4 +326,84 @@ func (s *Service) Calendar(w http.ResponseWriter, r *http.Request, userID string
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Content-Disposition", "attachment; filename=\"tennis-session.ics\"")
 	_, _ = w.Write([]byte(ics)) //nolint:gosec // G705 false positive: fully server-generated fixed text
+}
+
+// ReportOutcome serves POST /api/v1/sessions/{id}/outcome.
+func (s *Service) ReportOutcome(w http.ResponseWriter, r *http.Request, userID string) {
+	httpapi.PreventCaching(w)
+	if !httpapi.OriginAllowed(r, s.AppBaseURL) {
+		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	sessionID := r.PathValue("id")
+	if !validUUID(sessionID) {
+		httpapi.WriteError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	var input struct {
+		Outcome string `json:"outcome"`
+	}
+	if !httpapi.DecodeJSONLimit(w, r, &input, 4*1024) {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	switch input.Outcome {
+	case "played", "partner_no_show", "i_cancelled":
+	default:
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid outcome")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
+	defer cancel()
+	row, low, high, found, err := s.loadSession(ctx, sessionID)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if !found || !isParty(userID, low, high) {
+		httpapi.WriteError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if row.Status == "cancelled" || row.Status == "declined" {
+		httpapi.WriteError(w, http.StatusConflict, "session cannot be reported")
+		return
+	}
+	if row.StartsAt.After(time.Now()) {
+		httpapi.WriteError(w, http.StatusConflict, "session has not happened yet")
+		return
+	}
+	if _, err := s.DB.ExecContext(ctx, `
+		INSERT INTO session_outcomes (session_id, reporter_id, outcome)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (session_id, reporter_id)
+		DO UPDATE SET outcome = EXCLUDED.outcome, reported_at = now()`,
+		sessionID, userID, input.Outcome); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ReliabilityCounts derives confirmed counts from session outcomes:
+// played requires both parties to report "played"; a confirmed no-show
+// against userID requires the other party's "partner_no_show" plus
+// userID's own "i_cancelled" admission. Disputes count nothing.
+func ReliabilityCounts(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, userID string) (played, noShows int, err error) {
+	err = db.QueryRowContext(ctx, `
+		SELECT
+			(SELECT count(*) FROM play_sessions ps
+				JOIN matches m ON m.id = ps.match_id
+				WHERE (m.user_low = $1 OR m.user_high = $1)
+					AND EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'played' AND o.reporter_id = $1)
+					AND EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'played' AND o.reporter_id <> $1)),
+			(SELECT count(*) FROM play_sessions ps
+				JOIN matches m ON m.id = ps.match_id
+				WHERE (m.user_low = $1 OR m.user_high = $1)
+					AND EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'partner_no_show'
+						AND o.reporter_id = CASE WHEN m.user_low = $1 THEN m.user_high ELSE m.user_low END)
+					AND EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'i_cancelled' AND o.reporter_id = $1))`,
+		userID).Scan(&played, &noShows)
+	return played, noShows, err
 }
