@@ -144,6 +144,11 @@ import Icon from '#lib/Icon.svelte';
         </div>
 
         {#if detail.player.bio}<p class="bio">{detail.player.bio}</p>{/if}
+        {#if (detail.player.reliability_played ?? 0) > 0 || (detail.player.reliability_no_shows ?? 0) > 0}
+          <p class="muted">
+            Played {(detail.player.reliability_played ?? 0)} confirmed sessions{#if (detail.player.reliability_no_shows ?? 0) > 0} · {(detail.player.reliability_no_shows ?? 0)} confirmed no-shows{/if}
+          </p>
+        {/if}
 
         <section class="kpi-strip three" aria-label="Player stats">
           <article class="kpi">

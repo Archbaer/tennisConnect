@@ -202,6 +202,7 @@ func Run() error {
 	mux.Handle("POST /api/v1/sessions/{id}/decline", authSvc.RequireUser(sessionsSvc.Decline))
 	mux.Handle("POST /api/v1/sessions/{id}/cancel", authSvc.RequireUser(sessionsSvc.Cancel))
 	mux.Handle("GET /api/v1/sessions/{id}/calendar.ics", authSvc.RequireUser(sessionsSvc.Calendar))
+	mux.Handle("POST /api/v1/sessions/{id}/outcome", authSvc.RequireUser(sessionsSvc.ReportOutcome))
 	if cfg.WebDir != "" {
 		mux.Handle("/", spaHandler(cfg.WebDir))
 	}

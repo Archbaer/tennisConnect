@@ -22,6 +22,7 @@ import Icon from '#lib/Icon.svelte';
     proposer_id: string;
     starts_at: string;
     status: string;
+    my_outcome?: string;
   };
   let sessions: PlaySession[] = [];
   let newStartsAt = '';
@@ -46,6 +47,24 @@ import Icon from '#lib/Icon.svelte';
       await loadSessions();
     } catch (problem) {
       error = problem instanceof Error ? problem.message : 'Could not propose that session.';
+    }
+  }
+
+  async function playAgain() {
+    const input = document.getElementById('session-time') as HTMLInputElement | null;
+    input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input?.focus();
+  }
+
+  async function reportOutcome(id: string, outcome: string) {
+    try {
+      await apiJSON(`/api/v1/sessions/${id}/outcome`, {
+        method: 'POST',
+        body: JSON.stringify({ outcome })
+      });
+      await loadSessions();
+    } catch (problem) {
+      error = problem instanceof Error ? problem.message : 'Could not report that outcome.';
     }
   }
 
@@ -176,7 +195,10 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
     <ChatPanel bind:match {me} />
 
     <div class="sheet-card stack">
-      <h2>Book a session</h2>
+      <div class="d-flex align-items-center justify-content-between">
+        <h2 class="mb-0">Book a session</h2>
+        <button class="btn btn-sm btn-outline-secondary" onclick={playAgain}>Play again</button>
+      </div>
       <p class="muted">Propose a time, get it in your calendar, and play. The other player confirms.</p>
       <div class="d-flex flex-wrap gap-2 align-items-center">
         <label class="visually-hidden" for="session-time">Session date and time</label>
@@ -202,6 +224,15 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
                 {#if session.status === 'proposed' || session.status === 'accepted'}
                   <a class="btn btn-sm btn-outline-secondary" href={`/api/v1/sessions/${session.id}/calendar.ics`} download>Add to calendar</a>
                   <button class="btn btn-sm btn-outline-danger" onclick={() => actSession(session.id, 'cancel')}>Cancel</button>
+                {/if}
+                {#if (session.status === 'proposed' || session.status === 'accepted') && new Date(session.starts_at) < new Date()}
+                  {#if session.my_outcome}
+                    <span class="muted">You reported: {session.my_outcome === 'played' ? 'played' : session.my_outcome === 'partner_no_show' ? 'partner no-show' : 'you cancelled'}</span>
+                  {:else}
+                    <button class="btn btn-sm btn-outline-success" onclick={() => reportOutcome(session.id, 'played')}>Played</button>
+                    <button class="btn btn-sm btn-outline-warning" onclick={() => reportOutcome(session.id, 'partner_no_show')}>Partner no-show</button>
+                    <button class="btn btn-sm btn-outline-secondary" onclick={() => reportOutcome(session.id, 'i_cancelled')}>I cancelled</button>
+                  {/if}
                 {/if}
               </span>
             </li>

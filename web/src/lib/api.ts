@@ -94,6 +94,8 @@ export type DiscoveryCard = {
     availability: SlotLabel[];
     competitiveness?: string;
     format?: string;
+    reliability_played?: number;
+    reliability_no_shows?: number;
   };
 };
 

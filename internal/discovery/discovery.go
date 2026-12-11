@@ -19,6 +19,7 @@ import (
 
 	"tennisconnect/internal/httpapi"
 	photopkg "tennisconnect/internal/photos"
+	"tennisconnect/internal/sessions"
 )
 
 const (
@@ -339,7 +340,9 @@ type detailSlot struct {
 
 type detailCard struct {
 	playerCard
-	Availability []detailSlot `json:"availability"`
+	Availability       []detailSlot `json:"availability"`
+	ReliabilityPlayed  int          `json:"reliability_played"`
+	ReliabilityNoShows int          `json:"reliability_no_shows"`
 }
 
 type detailResponse struct {
@@ -550,6 +553,7 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		availability[index] = detailSlot{Weekday: item.weekday, Start: item.start, End: item.end}
 	}
 	shared, _ := availabilityLabels(slots, viewerAvailability[userID])
+	played, noShows, _ := sessions.ReliabilityCounts(ctx, s.DB, candidate.userID)
 	httpapi.WriteJSON(w, http.StatusOK, detailResponse{Player: detailCard{
 		playerCard: playerCard{
 			PlayerID:           candidate.userID,
@@ -565,7 +569,9 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 			Competitiveness:    candidate.competitive.String,
 			Format:             candidate.format.String,
 		},
-		Availability: availability,
+		Availability:       availability,
+		ReliabilityPlayed:  played,
+		ReliabilityNoShows: noShows,
 	}})
 }
 

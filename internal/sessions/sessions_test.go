@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
@@ -187,5 +188,122 @@ func TestDeclineAndCancel(t *testing.T) {
 	svc.Propose(rec, proposeReq(matchID, starts), alice)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("repropose after decline = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func insertPastSession(t *testing.T, matchID, proposer string) string {
+	t.Helper()
+	var id string
+	if err := testutil.DB.QueryRow(`
+		INSERT INTO play_sessions (match_id, proposer_id, starts_at, status)
+		VALUES ($1, $2, now() - interval '2 days', 'accepted') RETURNING id`,
+		matchID, proposer).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func reportReq(sessionID, outcome string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"outcome":"`+outcome+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://example.com")
+	req.SetPathValue("id", sessionID)
+	return req
+}
+
+func TestOutcomesConfirmedCounts(t *testing.T) {
+	testutil.ResetTables(t)
+	svc := newSvc()
+	alice := insertUser(t)
+	bob := insertUser(t)
+	matchID := insertMatch(t, alice, bob)
+
+	// Both played -> played count 1 for both.
+	s1 := insertPastSession(t, matchID, alice)
+	for _, who := range []string{alice, bob} {
+		rec := httptest.NewRecorder()
+		svc.ReportOutcome(rec, reportReq(s1, "played"), who)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("report played = %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	// Bob no-shows, Alice confirms, Bob admits -> no-show 1 for Bob only.
+	s2 := insertPastSession(t, matchID, alice)
+	rec := httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(s2, "partner_no_show"), alice)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("report no-show = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(s2, "i_cancelled"), bob)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("report i_cancelled = %d", rec.Code)
+	}
+	// Dispute: Alice says partner_no_show, Bob says played -> counts nothing.
+	s3 := insertPastSession(t, matchID, alice)
+	rec = httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(s3, "partner_no_show"), alice)
+	rec = httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(s3, "played"), bob)
+
+	playedA, noShowsA, err := ReliabilityCounts(context.Background(), testutil.DB, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playedB, noShowsB, err := ReliabilityCounts(context.Background(), testutil.DB, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if playedA != 1 || noShowsA != 0 {
+		t.Fatalf("alice played=%d noShows=%d, want 1/0", playedA, noShowsA)
+	}
+	if playedB != 1 || noShowsB != 1 {
+		t.Fatalf("bob played=%d noShows=%d, want 1/1", playedB, noShowsB)
+	}
+}
+
+func TestOutcomeValidationAndList(t *testing.T) {
+	testutil.ResetTables(t)
+	svc := newSvc()
+	alice := insertUser(t)
+	bob := insertUser(t)
+	matchID := insertMatch(t, alice, bob)
+
+	// Future session cannot be reported yet.
+	rec := httptest.NewRecorder()
+	svc.Propose(rec, proposeReq(matchID, time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)), alice)
+	var created sessionRow
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(created.ID, "played"), alice)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("future outcome = %d", rec.Code)
+	}
+	// Invalid outcome value.
+	rec = httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(created.ID, "bogus"), alice)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bogus outcome = %d", rec.Code)
+	}
+	// Past session: report + list shows my_outcome only to reporter.
+	sPast := insertPastSession(t, matchID, alice)
+	rec = httptest.NewRecorder()
+	svc.ReportOutcome(rec, reportReq(sPast, "played"), alice)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("past report = %d", rec.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.SetPathValue("id", matchID)
+	rec = httptest.NewRecorder()
+	svc.ListForMatch(rec, req, alice)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"my_outcome":"played"`) {
+		t.Fatalf("list alice = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	svc.ListForMatch(rec, req, bob)
+	if strings.Contains(rec.Body.String(), `"my_outcome":"played"`) {
+		t.Fatalf("bob must not see alice's outcome: %s", rec.Body.String())
 	}
 }
