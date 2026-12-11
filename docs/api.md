@@ -92,6 +92,13 @@ Discovery excludes, server-side and in the same repeatable-read query: the viewe
 session (future, ≤60 days); `GET` lists the pair's sessions.
 `POST /api/v1/sessions/{id}/accept|decline` (other party, proposed only)
 and `POST /api/v1/sessions/{id}/cancel` (either party) transition state
+`POST /api/v1/sessions/{id}/outcome` `{"outcome":"played"|"partner_no_show"|"i_cancelled"}`
+reports attendance after the session time (409 before it or on
+cancelled/declined sessions; re-reporting updates). List responses carry
+only the viewer's own `my_outcome`. Confirmed reliability counts
+(both-played = played; partner_no_show + own i_cancelled = confirmed
+no-show; disputes count nothing) appear on the discovery profile detail
+as `reliability_played` / `reliability_no_shows` — never on cards.
 (409 on invalid transition). `GET /api/v1/sessions/{id}/calendar.ics`
 downloads a generic 90-minute calendar event (no names/locations).
 Party-only throughout; non-members and blocked pairs get 404.
