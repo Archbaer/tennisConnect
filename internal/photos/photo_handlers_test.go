@@ -233,8 +233,9 @@ func TestProcessSecondCallAfterVerdictIs409(t *testing.T) {
 	if secondKey := storedPhotoKey(t, photoID); secondKey != firstKey {
 		t.Fatalf("second process changed the key: %q -> %q", firstKey, secondKey)
 	}
-	if fake.objectCount() != 1 {
-		t.Fatalf("stored object count = %d, want 1", fake.objectCount())
+	// main sanitized object + its thumbnail
+	if fake.objectCount() != 2 {
+		t.Fatalf("stored object count = %d, want 2 (object + thumb)", fake.objectCount())
 	}
 	var status moderation.Status
 	if err := testutil.DB.QueryRow("SELECT moderation_status FROM photos WHERE id = $1", photoID).Scan(&status); err != nil {
@@ -398,8 +399,9 @@ func TestProcessConcurrentLoserKeepsWinner(t *testing.T) {
 	if !exists {
 		t.Fatalf("winner object %q is missing", key)
 	}
-	if fake.objectCount() != 1 {
-		t.Fatalf("stored object count = %d, want 1", fake.objectCount())
+	// main sanitized object + its thumbnail
+	if fake.objectCount() != 2 {
+		t.Fatalf("stored object count = %d, want 2 (object + thumb)", fake.objectCount())
 	}
 }
 

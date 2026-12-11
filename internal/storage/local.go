@@ -1,11 +1,14 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/image/draw"
 
 	"tennisconnect/internal/config"
 	"tennisconnect/internal/httpapi"
@@ -169,8 +174,14 @@ func (s *Local) ServeSigned(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := s.Get(r.Context(), key)
 	if errors.Is(err, photos.ErrObjectMissing) {
-		httpapi.WriteError(w, http.StatusNotFound, "photo not found")
-		return
+		// Lazy thumbnail generation for photos stored before thumbs existed.
+		if gen, genErr := s.generateThumb(r.Context(), key); genErr == nil {
+			data = gen
+			err = nil
+		} else {
+			httpapi.WriteError(w, http.StatusNotFound, "photo not found")
+			return
+		}
 	}
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -179,4 +190,42 @@ func (s *Local) ServeSigned(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data) //nolint:gosec // G705 false positive: bytes are a stored JPEG served as image/jpeg + nosniff
+}
+
+// generateThumb derives photos/{id}/thumb.jpg from its sanitized sibling
+// on first request (pre-thumbnail photos) and stores it for reuse.
+func (s *Local) generateThumb(ctx context.Context, key string) ([]byte, error) {
+	const suffix = "/thumb.jpg"
+	if !strings.HasSuffix(key, suffix) {
+		return nil, photos.ErrObjectMissing
+	}
+	orig, err := s.Get(ctx, strings.TrimSuffix(key, suffix)+"/sanitized.jpg")
+	if err != nil {
+		return nil, err
+	}
+	src, _, err := image.Decode(bytes.NewReader(orig))
+	if err != nil {
+		return nil, err
+	}
+	b := src.Bounds()
+	if b.Dx() <= 320 {
+		if err := s.Put(ctx, key, orig); err != nil {
+			return nil, err
+		}
+		return orig, nil
+	}
+	th := b.Dy() * 320 / b.Dx()
+	if th < 1 {
+		th = 1
+	}
+	small := image.NewRGBA(image.Rect(0, 0, 320, th))
+	draw.ApproxBiLinear.Scale(small, small.Bounds(), src, b, draw.Src, nil)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 80}); err != nil {
+		return nil, err
+	}
+	if err := s.Put(ctx, key, buf.Bytes()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

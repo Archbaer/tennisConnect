@@ -16,6 +16,7 @@ import (
 
 	"tennisconnect/internal/httpapi"
 	"tennisconnect/internal/observability"
+	photopkg "tennisconnect/internal/photos"
 )
 
 const (
@@ -618,7 +619,7 @@ func (s *Service) signPhotos(ctx context.Context, photos []photoRow) map[string]
 		if len(urls[photo.ownerID]) >= photoLimit {
 			continue
 		}
-		signed, err := s.Presigner.PresignGet(ctx, photo.objectKey, photoExpiry)
+		signed, err := s.Presigner.PresignGet(ctx, photopkg.ThumbKey(photo.objectKey), photoExpiry)
 		if err != nil {
 			slog.Warn("match photo URL unavailable", "event", "provider.photo_url_failed", "provider", "s3", "operation", "presign_get")
 			continue

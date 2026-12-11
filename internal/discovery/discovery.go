@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tennisconnect/internal/httpapi"
+	photopkg "tennisconnect/internal/photos"
 )
 
 const (
@@ -424,7 +425,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		if len(urls[photo.ownerID]) >= photoLimit {
 			continue
 		}
-		signed, err := s.Presigner.PresignGet(ctx, photo.objectKey, photoExpiry)
+		signed, err := s.Presigner.PresignGet(ctx, photopkg.ThumbKey(photo.objectKey), photoExpiry)
 		if err != nil {
 			// A single unusable URL must not fail the page; never log the key.
 			slog.Warn("discovery photo URL unavailable", "event", "provider.photo_url_failed", "provider", "s3", "operation", "presign_get")
@@ -537,7 +538,7 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		if len(urls) >= photoLimit {
 			break
 		}
-		signed, err := s.Presigner.PresignGet(ctx, photo.objectKey, photoExpiry)
+		signed, err := s.Presigner.PresignGet(ctx, photopkg.ThumbKey(photo.objectKey), photoExpiry)
 		if err != nil {
 			slog.Warn("discovery photo URL unavailable", "event", "provider.photo_url_failed", "provider", "s3", "operation", "presign_get")
 			continue
