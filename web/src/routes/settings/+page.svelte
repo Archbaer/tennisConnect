@@ -6,11 +6,36 @@ import Icon from '#lib/Icon.svelte';
   import Disclosure from '#lib/Disclosure.svelte';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import MatchingSheet from '#lib/MatchingSheet.svelte';
+  import { onMount } from 'svelte';
   import { session } from '#lib/session';
 
   let areaSheet: { open: () => Promise<void> };
   let matchingSheet: { open: () => Promise<void> };
   let status = '';
+  let digestEnabled = false;
+
+  onMount(async () => {
+    try {
+      const prefs = await apiJSON<{ digest_enabled: boolean }>('/api/v1/account/email-preferences');
+      digestEnabled = prefs.digest_enabled;
+    } catch {
+      digestEnabled = false;
+    }
+  });
+
+  async function toggleDigest(event: Event) {
+    const on = (event.currentTarget as HTMLInputElement).checked;
+    try {
+      await apiJSON('/api/v1/account/email-preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ digest_enabled: on })
+      });
+      digestEnabled = on;
+      status = on ? 'Weekly digest on. First email next Monday.' : 'Weekly digest off.';
+    } catch {
+      status = 'Could not save digest preference. Try again.';
+    }
+  }
 
   async function signOut() {
     try {
@@ -111,6 +136,11 @@ import Icon from '#lib/Icon.svelte';
         <span>Delete account</span>
         <Icon name="chevron-right" class="settings-chevron" />
       </a>
+      <label class="settings-row" for="digest-toggle">
+        <span>Weekly email digest</span>
+        <input id="digest-toggle" type="checkbox" checked={digestEnabled} onchange={toggleDigest} />
+      </label>
+      <p class="muted">One email each Monday: new matches and waiting chat requests. Counts only, never message content.</p>
     </section>
 
     <section class="sheet-card settings-card" aria-labelledby="settings-about-title">

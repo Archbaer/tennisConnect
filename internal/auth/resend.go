@@ -56,6 +56,19 @@ func NewNotificationMailer(apiKey, from string) func(context.Context, string) er
 	}
 }
 
+// NewDigestMailer sends weekly digest mail with caller-supplied subject/body.
+// With no API key it logs instead of sending (staging/local only).
+func NewDigestMailer(apiKey, from string) func(context.Context, string, string, string) error {
+	if apiKey == "" {
+		return func(_ context.Context, recipient, subject, _ string) error {
+			slog.Warn("digest_logged_not_sent", "recipient", recipient, "subject", subject)
+			return nil
+		}
+	}
+	mailer := newResendMailer(apiKey, from)
+	return mailer.send
+}
+
 func (m resendMailer) sendMagicLink(ctx context.Context, recipient, magicLink string) error {
 	return m.send(ctx, recipient, "Your Tennis Connect sign-in link",
 		"Continue signing in to Tennis Connect:\n\n"+magicLink+"\n\nThis link expires in 15 minutes and can be used once. If you did not request it, ignore this email.\n")
