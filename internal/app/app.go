@@ -29,6 +29,7 @@ import (
 	"tennisconnect/internal/profile"
 	"tennisconnect/internal/reviewer"
 	"tennisconnect/internal/safety"
+	"tennisconnect/internal/sessions"
 	"tennisconnect/internal/storage"
 )
 
@@ -170,6 +171,7 @@ func Run() error {
 		NotifyChatRequest:  auth.NewNotificationMailer(cfg.ResendAPIKey, cfg.EmailFrom),
 	}
 	accountSvc := &account.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
+	sessionsSvc := &sessions.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
 	digestSvc := &digest.Service{
 		DB:                 db,
 		AppBaseURL:         cfg.AppBaseURL,
@@ -194,6 +196,12 @@ func Run() error {
 	mux.Handle("GET /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.GetPreferences))
 	mux.Handle("PUT /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.PutPreferences))
 	mux.Handle("GET /api/v1/account/email-unsubscribe", http.HandlerFunc(digestSvc.Unsubscribe))
+	mux.Handle("POST /api/v1/matches/{id}/sessions", authSvc.RequireUser(sessionsSvc.Propose))
+	mux.Handle("GET /api/v1/matches/{id}/sessions", authSvc.RequireUser(sessionsSvc.ListForMatch))
+	mux.Handle("POST /api/v1/sessions/{id}/accept", authSvc.RequireUser(sessionsSvc.Accept))
+	mux.Handle("POST /api/v1/sessions/{id}/decline", authSvc.RequireUser(sessionsSvc.Decline))
+	mux.Handle("POST /api/v1/sessions/{id}/cancel", authSvc.RequireUser(sessionsSvc.Cancel))
+	mux.Handle("GET /api/v1/sessions/{id}/calendar.ics", authSvc.RequireUser(sessionsSvc.Calendar))
 	if cfg.WebDir != "" {
 		mux.Handle("/", spaHandler(cfg.WebDir))
 	}
