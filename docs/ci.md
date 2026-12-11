@@ -24,7 +24,8 @@ All jobs are required status checks on `main` (see ruleset below). Every job has
 | `verify` | Compile errors via `go vet`; formatting drift; module checksum tampering (`go mod verify`); data races and test isolation/order bugs (`go test -race -count=2 -shuffle=on` against PostgreSQL). |
 | `lint` | Issues `go vet` does not report: unchecked `rows.Err` (`rowserrcheck`), leaked HTTP bodies (`bodyclose`), unused code (`unused`), dead assignments (`ineffassign`), staticcheck's semantic checks, `gosec` security rules, spellings. Also gates `go mod tidy -diff` drift and whitespace errors. |
 | `build` | Platform-specific breakage. Cross-compiles `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`. A matrix is deliberately avoided so there is one stable check name and one module cache. |
-| `image-arm64` | The linux/arm64 container image builds on an ARM runner (single-host deploy artifact check). |
+| `Deploy` (separate workflow) | On CI success on `main` (or manual dispatch): SSH to the host and run `scripts/deploy.sh` (backup, pull, tracked migrations, smoke, rollback). Not a PR check. |
+| `image-arm64` | Builds the linux/arm64 container image on an ARM runner; on `main` pushes it also publishes GHCR tags `latest` + `sha-<short>`. |
 | `test-nodb` | Accidental hard dependency on a live database. Runs the suite with `TEST_DATABASE_URL` unset — DB tests must skip, not fail. |
 | `web` | Production dependency audit, frontend type/Svelte checks, Vitest, static build, and Playwright desktop plus mobile-Chromium tests against the real Go API and PostgreSQL (offline, permission-denied, authorization, CSP, axe). |
 | `migrations` | Broken or non-repeatable SQL. Applies every `migrations/*.sql` in filename order to a freshly dropped schema, twice, and asserts the expected tables plus PostgreSQL exist. |
