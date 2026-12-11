@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -72,7 +73,18 @@ type Moderator interface {
 }
 
 type validatedImage struct {
-	data []byte
+	data  []byte
+	thumb []byte
+}
+
+// ThumbKey maps a sanitized photo key to its thumbnail sibling
+// (photos/{id}/sanitized.jpg -> photos/{id}/thumb.jpg); other keys unchanged.
+func ThumbKey(key string) string {
+	const suffix = "/sanitized.jpg"
+	if strings.HasSuffix(key, suffix) {
+		return strings.TrimSuffix(key, suffix) + "/thumb.jpg"
+	}
+	return key
 }
 
 type photoRecord struct {
@@ -147,7 +159,22 @@ func validateImage(data []byte, declaredType string) (validatedImage, error) {
 	if err := jpeg.Encode(&output, source, &jpeg.Options{Quality: 85}); err != nil {
 		return validatedImage{}, errors.New("could not encode image")
 	}
-	return validatedImage{data: output.Bytes()}, nil
+	mainBytes := output.Bytes()
+	thumb := mainBytes
+	if b := source.Bounds(); b.Dx() > 320 {
+		th := b.Dy() * 320 / b.Dx()
+		if th < 1 {
+			th = 1
+		}
+		small := image.NewRGBA(image.Rect(0, 0, 320, th))
+		xdraw.ApproxBiLinear.Scale(small, small.Bounds(), source, b, xdraw.Src, nil)
+		var tbuf bytes.Buffer
+		if err := jpeg.Encode(&tbuf, small, &jpeg.Options{Quality: 80}); err != nil {
+			return validatedImage{}, errors.New("could not encode image")
+		}
+		thumb = tbuf.Bytes()
+	}
+	return validatedImage{data: mainBytes, thumb: thumb}, nil
 }
 
 // ValidateEvidenceImage validates and re-encodes a screenshot through the
@@ -368,6 +395,11 @@ func (s *Service) Upload(w http.ResponseWriter, r *http.Request, userID string) 
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	if err := s.Storage.Put(ctx, ThumbKey(staged), validated.thumb); err != nil {
+		cleanup()
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
 	moderationCtx, stopModeration := context.WithTimeout(ctx, moderationTimeout)
 	verdict, moderationErr := s.Moderator.Moderate(moderationCtx, validated.data)
 	stopModeration()
@@ -430,9 +462,9 @@ func (s *Service) Process(w http.ResponseWriter, r *http.Request, userID string)
 		return
 	}
 	var sanitized []byte
+	var validated validatedImage
 	var validErr error
 	if getErr == nil {
-		var validated validatedImage
 		validated, validErr = validateImage(data, http.DetectContentType(data))
 		if validErr == nil {
 			sanitized = validated.data
@@ -452,6 +484,12 @@ func (s *Service) Process(w http.ResponseWriter, r *http.Request, userID string)
 
 	newKey := sanitizedObjectKey(photoID)
 	if err := s.Storage.Put(ctx, newKey, sanitized); err != nil {
+		s.clearProcessing(ctx, photoID, userID)
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if err := s.Storage.Put(ctx, ThumbKey(newKey), validated.thumb); err != nil {
+		s.deleteObjectBestEffort(ctx, newKey)
 		s.clearProcessing(ctx, photoID, userID)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -680,7 +718,12 @@ func (s *Service) insertPendingPhoto(ctx context.Context, ownerID string) (photo
 
 func (s *Service) deleteObjectBestEffort(ctx context.Context, key string) {
 	if err := s.Storage.Delete(ctx, key); err != nil {
-		slog.Warn("photo storage cleanup failed", "event", "cleanup.failed", "provider", "s3", "operation", "delete")
+		slog.Warn("photo storage cleanup failed", "event", "cleanup.failed", "operation", "delete")
+	}
+	if thumbKey := ThumbKey(key); thumbKey != key {
+		if err := s.Storage.Delete(ctx, thumbKey); err != nil {
+			slog.Warn("photo storage cleanup failed", "event", "cleanup.failed", "operation", "delete_thumb")
+		}
 	}
 }
 
