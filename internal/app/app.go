@@ -19,6 +19,7 @@ import (
 	"tennisconnect/internal/auth"
 	"tennisconnect/internal/chat"
 	"tennisconnect/internal/config"
+	"tennisconnect/internal/digest"
 	"tennisconnect/internal/discovery"
 	"tennisconnect/internal/location"
 	"tennisconnect/internal/matches"
@@ -169,6 +170,13 @@ func Run() error {
 		NotifyChatRequest:  auth.NewNotificationMailer(cfg.ResendAPIKey, cfg.EmailFrom),
 	}
 	accountSvc := &account.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
+	digestSvc := &digest.Service{
+		DB:                 db,
+		AppBaseURL:         cfg.AppBaseURL,
+		EmailEncryptionKey: cfg.EmailEncryptionKey,
+		EmailHMACKey:       cfg.EmailHMACKey,
+		Send:               auth.NewDigestMailer(cfg.ResendAPIKey, cfg.EmailFrom),
+	}
 	reviewerSvc := &reviewer.Service{
 		DB:                 db,
 		AppBaseURL:         cfg.AppBaseURL,
@@ -183,6 +191,9 @@ func Run() error {
 	}
 	mux := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, chatSvc, db.PingContext)
 	mux.Handle("GET /api/v1/photo-file", http.HandlerFunc(photoStore.ServeSigned))
+	mux.Handle("GET /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.GetPreferences))
+	mux.Handle("PUT /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.PutPreferences))
+	mux.Handle("GET /api/v1/account/email-unsubscribe", http.HandlerFunc(digestSvc.Unsubscribe))
 	if cfg.WebDir != "" {
 		mux.Handle("/", spaHandler(cfg.WebDir))
 	}
@@ -228,6 +239,11 @@ func Run() error {
 				err = accountSvc.CleanupExpired(cleanupCtx)
 			}
 			cancel()
+			digestCtx, digestCancel := context.WithTimeout(context.Background(), time.Minute)
+			if digestErr := digestSvc.RunDue(digestCtx); digestErr != nil {
+				logger.Error("digest run failed", "event", "digest.failed", "error_kind", "digest_failed")
+			}
+			digestCancel()
 			if err != nil {
 				logger.Error("cleanup failed", "event", "cleanup.failed", "error_kind", "cleanup_failed")
 			}

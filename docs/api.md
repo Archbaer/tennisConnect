@@ -86,6 +86,16 @@ Discovery excludes, server-side and in the same repeatable-read query: the viewe
 
 `POST /api/v1/blocks` `{target_id}` is idempotent and returns 204. Blocking hides the pair in both directions in discovery, closes the match for both members (the match list and detail 404), and revokes handle and photo access immediately.
 
+## Email digest
+
+`GET/PUT /api/v1/account/email-preferences` (session) reads/sets the
+opt-in weekly digest (`{"digest_enabled": bool}`, default off).
+`GET /api/v1/account/email-unsubscribe?u=<user>&token=<hmac>` disables
+it without login (capability link from digest mail). Digests send
+Mondays 09:00 Europe/London from the hourly ticker: counts of new
+matches, pending chat requests and received envelopes since the last
+digest — never message content. Quiet weeks send nothing.
+
 ## Chat API
 
 Opt-in end-to-end encrypted 1:1 chat between matched players (default off; both members must agree). The server is a blind relay: it stores only ciphertext envelopes and Ed25519 franking signatures, never plaintext or private keys. Profile `chat_enabled` (own profile only) gates the feature; match payloads expose `chat_state` (`none|requested|active|declined`, declined is terminal → socials flow unchanged) and `chat_requested_by`.
