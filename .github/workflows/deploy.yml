@@ -31,6 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
+    env:
+      # secrets/inputs contexts are unavailable in step `if:` — mirror to env.
+      HAS_DEPLOY_HOST: ${{ secrets.DEPLOY_HOST != '' }}
+      IS_DRY_RUN: ${{ inputs.dry_run }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,11 +51,11 @@ jobs:
           fi
 
       - name: Warn when host secrets are unset
-        if: ${{ secrets.DEPLOY_HOST == '' }}
+        if: ${{ env.HAS_DEPLOY_HOST != 'true' }}
         run: echo "::warning::DEPLOY_HOST secret is not set; skipping deploy. Provision the VM and add DEPLOY_HOST/DEPLOY_USER/DEPLOY_SSH_KEY secrets (see docs/deploy.md)."
 
       - name: Set up SSH
-        if: ${{ secrets.DEPLOY_HOST != '' && inputs.dry_run != true }}
+        if: ${{ env.HAS_DEPLOY_HOST == 'true' && env.IS_DRY_RUN != 'true' }}
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
@@ -68,7 +72,7 @@ jobs:
           fi
 
       - name: Sync deploy files to host
-        if: ${{ secrets.DEPLOY_HOST != '' && inputs.dry_run != true }}
+        if: ${{ env.HAS_DEPLOY_HOST == 'true' && env.IS_DRY_RUN != 'true' }}
         run: |
           set -euo pipefail
           TARGET="${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/opt/tennis-connect/"
@@ -76,13 +80,13 @@ jobs:
             compose.prod.yaml Caddyfile migrations scripts "${TARGET}"
 
       - name: Deploy on host
-        if: ${{ secrets.DEPLOY_HOST != '' && inputs.dry_run != true }}
+        if: ${{ env.HAS_DEPLOY_HOST == 'true' && env.IS_DRY_RUN != 'true' }}
         run: |
           ssh -i ~/.ssh/id_deploy "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
             "cd /opt/tennis-connect && TC_IMAGE=ghcr.io/archbaer/tennisconnect:${{ steps.tag.outputs.tag }} bash scripts/deploy.sh"
 
       - name: Dry run summary
-        if: ${{ inputs.dry_run == true }}
+        if: ${{ env.IS_DRY_RUN == 'true' }}
         run: |
           echo "dry run: would deploy ghcr.io/archbaer/tennisconnect:${{ steps.tag.outputs.tag }} to ${{ secrets.DEPLOY_HOST || '<unset>' }}"
           echo "commands: backup.sh -> compose pull api -> tracked migrations -> compose up -d -> https smoke -> rollback on failure"
