@@ -145,12 +145,32 @@ jobs:
     name: image-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build linux/arm64 image (single-host deploy artifact)
         run: docker build --platform linux/arm64 -t tennis-connect:arm64-check .
+
+      # Publish on main only. PRs build-only (no push, forks get no token).
+      # The deploy workflow (.github/workflows/deploy.yml) pulls by sha tag.
+      - name: Push image to GHCR (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/archbaer/tennisconnect"
+          SHORT="$(printf '%s' "${{ github.sha }}" | cut -c1-10)"
+          echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag tennis-connect:arm64-check "${IMAGE}:sha-${SHORT}"
+          docker tag tennis-connect:arm64-check "${IMAGE}:latest"
+          docker push "${IMAGE}:sha-${SHORT}"
+          docker push "${IMAGE}:latest"
+          echo "published ${IMAGE}:sha-${SHORT} and ${IMAGE}:latest"
 
   test-nodb:
     name: test-nodb

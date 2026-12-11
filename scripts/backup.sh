@@ -5,6 +5,12 @@
 # Cron example: 17 3 * * * /opt/tennis-connect/scripts/backup.sh >> /var/log/tc-backup.log 2>&1
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Read one KEY=value from .env without sourcing it (values may contain
+# spaces/brackets, e.g. EMAIL_FROM, which break shell parsing).
+env_var() { [ -f .env ] && grep -m1 "^$1=" .env | cut -d= -f2-; }
+[ -z "${POSTGRES_USER:-}" ] && POSTGRES_USER="$(env_var POSTGRES_USER)"
+[ -z "${POSTGRES_DB:-}" ] && POSTGRES_DB="$(env_var POSTGRES_DB)"
+export POSTGRES_USER POSTGRES_DB
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p backups

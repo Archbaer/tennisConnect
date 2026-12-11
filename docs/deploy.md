@@ -2,8 +2,9 @@
 
 Single-host shape (specs/005): one VM running `compose.prod.yaml` —
 Caddy (TLS) → Go api (image carries the static SvelteKit build) → vanilla
-PostgreSQL. No managed cloud services, no CD: deploys are manual and
-deliberate. Nothing here auto-deploys `main`.
+PostgreSQL. No managed cloud services. CD is described below: CI-green
+merges to `main` auto-deploy via GHCR + SSH; nothing deploys from a
+red or unmerged build.
 
 ## Target host
 
@@ -19,21 +20,28 @@ deliberate. Nothing here auto-deploys `main`.
   `/healthz` (also your dead-man's switch). Fallback if reclaimed or
   unavailable: Hetzner CPX02 (1 CPU / 1 GB, ~€5.49/mo) runs the same stack.
 
-## Image
+## Image and CD
 
-```sh
-# On a dev machine or CI (never the VM):
-docker buildx build --platform linux/arm64 -t tennis-connect:latest \
-  --output type=docker,dest=tennis-connect-image.tar .
-scp tennis-connect-image.tar compose.prod.yaml Caddyfile
-  VM:/opt/tennis-connect/   # plus migrations/ and scripts/
-docker load -i tennis-connect-image.tar
-```
+CI publishes the image to GHCR on every push to `main` (public package,
+free): `ghcr.io/archbaer/tennisconnect:latest` and `:sha-<short>`.
+The separate `Deploy` workflow (`.github/workflows/deploy.yml`) runs
+automatically after CI succeeds on `main`: it SSHes to the host, syncs
+`compose.prod.yaml`, `Caddyfile`, `migrations/` and `scripts/` (never
+`.env`), then runs `scripts/deploy.sh` — backup first, pull, apply only
+untracked migrations (tracking table `deploy_migrations`), restart,
+`/healthz` smoke, and roll the api image back to the previous tag on
+failure. Manual dispatch (`workflow_dispatch`) redeploys or rolls back
+to a chosen tag. Merging to `main` deploys nothing unless CI on that
+merge is green.
 
-The image is the existing multi-stage distroless build (~40 MB before the
-S3 SDK removal, smaller now); `WEB_DIR=/app/web/build` is baked in — do not
-mount over it. CI cross-compiles `linux/arm64` and builds the arm64 image
-(`image-arm64` job).
+Host secrets required by the deploy workflow (repo Settings → Secrets):
+`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (dedicated key for a
+docker-group user), and optionally `DEPLOY_KNOWN_HOSTS` (else the
+workflow falls back to `ssh-keyscan`). Until these are set the workflow
+skips with a warning. The image is the existing multi-stage distroless
+build; `WEB_DIR=/app/web/build` is baked in — do not mount over it.
+Manual emergency deploy remains possible: `TC_IMAGE=… bash
+scripts/deploy.sh` on the host.
 
 ## First deploy
 
@@ -112,7 +120,10 @@ production domain is stable; a preload mistake is hard to undo.
 - Restore drill above executed once on the real VM.
 - iOS Safari and Android Chrome manual pass (chat crypto especially);
   CI coverage is Chromium + axe.
-- CD is deliberately deferred. Merging to `main` deploys nothing.
+- CD is live in-name only until the VM exists: set the `DEPLOY_*`
+  secrets and the first green merge to `main` performs the first
+  deploy (host must already have `.env`, Docker, and the synced files
+  from a manual first pass — see First deploy).
 
 ## Local smoke test (no VM)
 

@@ -1,0 +1,88 @@
+name: Deploy
+
+# Auto-deploy: runs after CI succeeds on main. Manual dispatch redeploys
+# or rolls back to a chosen image tag. This workflow is separate from CI:
+# its failure never blocks pull-request checks.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy (ghcr.io/archbaer/tennisconnect:<tag>)"
+        required: true
+        default: "latest"
+      dry_run:
+        description: "Print the plan instead of deploying"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    # workflow_run fires on any CI conclusion; only deploy green builds.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=sha-$(printf '%s' "${{ github.event.workflow_run.head_sha }}" | cut -c1-10)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Warn when host secrets are unset
+        if: ${{ secrets.DEPLOY_HOST == '' }}
+        run: echo "::warning::DEPLOY_HOST secret is not set; skipping deploy. Provision the VM and add DEPLOY_HOST/DEPLOY_USER/DEPLOY_SSH_KEY secrets (see docs/deploy.md)."
+
+      - name: Set up SSH
+        if: ${{ secrets.DEPLOY_HOST != '' && inputs.dry_run != true }}
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "${DEPLOY_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS unset; falling back to ssh-keyscan (TOFU)"
+            ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+          fi
+
+      - name: Sync deploy files to host
+        if: ${{ secrets.DEPLOY_HOST != '' && inputs.dry_run != true }}
+        run: |
+          set -euo pipefail
+          TARGET="${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/opt/tennis-connect/"
+          rsync -az --delete-delay --exclude '.env' --exclude '.deploy-state' --exclude 'backups/' \
+            compose.prod.yaml Caddyfile migrations scripts "${TARGET}"
+
+      - name: Deploy on host
+        if: ${{ secrets.DEPLOY_HOST != '' && inputs.dry_run != true }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+            "cd /opt/tennis-connect && TC_IMAGE=ghcr.io/archbaer/tennisconnect:${{ steps.tag.outputs.tag }} bash scripts/deploy.sh"
+
+      - name: Dry run summary
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          echo "dry run: would deploy ghcr.io/archbaer/tennisconnect:${{ steps.tag.outputs.tag }} to ${{ secrets.DEPLOY_HOST || '<unset>' }}"
+          echo "commands: backup.sh -> compose pull api -> tracked migrations -> compose up -d -> https smoke -> rollback on failure"
