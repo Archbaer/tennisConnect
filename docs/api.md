@@ -86,6 +86,16 @@ Discovery excludes, server-side and in the same repeatable-read query: the viewe
 
 `POST /api/v1/blocks` `{target_id}` is idempotent and returns 204. Blocking hides the pair in both directions in discovery, closes the match for both members (the match list and detail 404), and revokes handle and photo access immediately.
 
+## Play sessions
+
+`POST /api/v1/matches/{id}/sessions` `{"starts_at": RFC3339}` proposes a
+session (future, ≤60 days); `GET` lists the pair's sessions.
+`POST /api/v1/sessions/{id}/accept|decline` (other party, proposed only)
+and `POST /api/v1/sessions/{id}/cancel` (either party) transition state
+(409 on invalid transition). `GET /api/v1/sessions/{id}/calendar.ics`
+downloads a generic 90-minute calendar event (no names/locations).
+Party-only throughout; non-members and blocked pairs get 404.
+
 ## Email digest
 
 `GET/PUT /api/v1/account/email-preferences` (session) reads/sets the

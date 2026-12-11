@@ -17,6 +17,47 @@ import Icon from '#lib/Icon.svelte';
   let loading = true;
   let safety: { openReport: () => Promise<void>; openBlock: () => Promise<void> };
 
+  type PlaySession = {
+    id: string;
+    proposer_id: string;
+    starts_at: string;
+    status: string;
+  };
+  let sessions: PlaySession[] = [];
+  let newStartsAt = '';
+
+  async function loadSessions() {
+    try {
+      const result = await apiJSON<{ sessions: PlaySession[] }>(`/api/v1/matches/${matchID}/sessions`);
+      sessions = result.sessions;
+    } catch {
+      sessions = [];
+    }
+  }
+
+  async function proposeSession() {
+    if (!newStartsAt) return;
+    try {
+      await apiJSON(`/api/v1/matches/${matchID}/sessions`, {
+        method: 'POST',
+        body: JSON.stringify({ starts_at: new Date(newStartsAt).toISOString() })
+      });
+      newStartsAt = '';
+      await loadSessions();
+    } catch (problem) {
+      error = problem instanceof Error ? problem.message : 'Could not propose that session.';
+    }
+  }
+
+  async function actSession(id: string, kind: string) {
+    try {
+      await apiJSON(`/api/v1/sessions/${id}/${kind}`, { method: 'POST' });
+      await loadSessions();
+    } catch (problem) {
+      error = problem instanceof Error ? problem.message : 'Could not update that session.';
+    }
+  }
+
   onMount(async () => {
     matchID = window.location.pathname.split('/').filter(Boolean).pop() ?? '';
     try {
@@ -27,6 +68,7 @@ import Icon from '#lib/Icon.svelte';
     }
     try {
 match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
+    await loadSessions();
     } catch (problem) {
       error = problem instanceof Error ? problem.message : 'That match is unavailable.';
     } finally {
@@ -134,6 +176,41 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
     <ChatPanel bind:match {me} />
 
     <div class="sheet-card stack">
+      <h2>Book a session</h2>
+      <p class="muted">Propose a time, get it in your calendar, and play. The other player confirms.</p>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <label class="visually-hidden" for="session-time">Session date and time</label>
+        <input id="session-time" type="datetime-local" bind:value={newStartsAt} />
+        <button class="btn btn-primary" onclick={proposeSession} disabled={!newStartsAt}>
+          Propose session
+        </button>
+      </div>
+      {#if sessions.length}
+        <ul class="stack mb-0 session-list">
+          {#each sessions as session}
+            <li class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+              <span>
+                {new Date(session.starts_at).toLocaleString()} ·
+                {session.proposer_id === match.player_id ? `${match.display_name} proposed` : 'You proposed'} ·
+                <strong>{session.status}</strong>
+              </span>
+              <span class="d-flex gap-2">
+                {#if session.status === 'proposed' && session.proposer_id === match.player_id}
+                  <button class="btn btn-sm btn-primary" onclick={() => actSession(session.id, 'accept')}>Accept</button>
+                  <button class="btn btn-sm btn-outline-secondary" onclick={() => actSession(session.id, 'decline')}>Decline</button>
+                {/if}
+                {#if session.status === 'proposed' || session.status === 'accepted'}
+                  <a class="btn btn-sm btn-outline-secondary" href={`/api/v1/sessions/${session.id}/calendar.ics`} download>Add to calendar</a>
+                  <button class="btn btn-sm btn-outline-danger" onclick={() => actSession(session.id, 'cancel')}>Cancel</button>
+                {/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+
+    <div class="sheet-card stack">
       <div class="d-flex align-items-center gap-2">
         <Icon name="instagram" />
         <h2 class="mb-0">Instagram</h2>
@@ -199,6 +276,11 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
     min-width: 0;
   }
 
+
+  .session-list {
+    list-style: none;
+    padding-left: 0;
+  }
 
   .instagram {
     font-size: 1.5rem;
