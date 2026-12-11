@@ -39,5 +39,5 @@
 </script>
 
 <svg class="bi-icon {cls}" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="currentColor">
-	{#each PATHS[name] ?? [] as d}<path {d} />{/each}
+	{#each (PATHS as Record<string, string[]>)[name] ?? [] as d}<path {d} />{/each}
 </svg>
