@@ -43,11 +43,22 @@ jobs:
 
       - name: Resolve image tag
         id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            # The tag is spliced into a remote shell command; allow only
+            # tag-safe characters (defense in depth beside deploy.sh checks).
+            if ! printf '%s' "${INPUT_TAG}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+              echo "::error::invalid image tag: only [A-Za-z0-9._-] allowed, max 128 chars"
+              exit 1
+            fi
+            echo "tag=${INPUT_TAG}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=sha-$(printf '%s' "${{ github.event.workflow_run.head_sha }}" | cut -c1-10)" >> "$GITHUB_OUTPUT"
+            echo "tag=sha-$(printf '%s' "${HEAD_SHA}" | cut -c1-10)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Warn when host secrets are unset
@@ -81,9 +92,11 @@ jobs:
 
       - name: Deploy on host
         if: ${{ env.HAS_DEPLOY_HOST == 'true' && env.IS_DRY_RUN != 'true' }}
+        env:
+          DEPLOY_TAG: ${{ steps.tag.outputs.tag }}
         run: |
           ssh -i ~/.ssh/id_deploy "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
-            "cd /opt/tennis-connect && TC_IMAGE=ghcr.io/archbaer/tennisconnect:${{ steps.tag.outputs.tag }} bash scripts/deploy.sh"
+            "cd /opt/tennis-connect && TC_IMAGE='ghcr.io/archbaer/tennisconnect:${DEPLOY_TAG}' bash scripts/deploy.sh"
 
       - name: Dry run summary
         if: ${{ env.IS_DRY_RUN == 'true' }}

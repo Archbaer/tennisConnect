@@ -53,8 +53,13 @@ scripts/deploy.sh` on the host.
    `EMAIL_HMAC_KEY` backs account lookup and reviewer TOTP. Set a real
    `RESEND_API_KEY` in production — without it, magic links are logged
    instead of emailed (staging/local only).
-3. `docker compose -f compose.prod.yaml up -d`. On an empty database volume
-   the Postgres entrypoint applies `migrations/*.sql` in filename order.
+3. `docker compose -f compose.prod.yaml up -d`, then apply migrations with
+   the deploy script (the only migration applier in production):
+   `TC_IMAGE=tennis-connect:latest bash scripts/deploy.sh` (locally built
+   image) or trigger the Deploy workflow with the GHCR tag. Migrations
+   apply in filename order inside per-file transactions recorded in
+   `deploy_migrations`. (`compose.yaml` for local dev still uses the
+   Postgres entrypoint mount.)
 4. Smoke: `curl --fail https://<domain>/healthz` and `curl -o /dev/null -w
    '%{http_code}' https://<domain>/` (expect `ok`, `200`). Register a test
    account and leave one photo upload `pending` until a reviewer approves
@@ -63,11 +68,11 @@ scripts/deploy.sh` on the host.
 ## Upgrades
 
 1. `scripts/backup.sh` first.
-2. Load the new image, then apply any new migration files **in filename
-   order** against the running database (files own their transactions):
-   `docker compose -f compose.prod.yaml exec -T db psql -U "$POSTGRES_USER"
-   -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 < migrations/0000NN_name.sql`
-3. `docker compose -f compose.prod.yaml up -d` and re-run the smoke checks.
+2. `TC_IMAGE=<new-tag> bash scripts/deploy.sh` — it backs up, pulls,
+   applies only untracked migrations, restarts, smokes, and rolls the
+   api image back on failure. Manual `psql` application bypasses the
+   tracker and must be followed by inserting the filename into
+   `deploy_migrations`. 
 
 ## Backups and restore
 
@@ -79,7 +84,7 @@ is a single point of failure. Restore drill:
 ```sh
 docker compose -f compose.prod.yaml down
 docker volume rm tennis-connect_pgdata tennis-connect_photos
-docker compose -f compose.prod.yaml up -d db   # entrypoint migrates empty DB
+docker compose -f compose.prod.yaml up -d db   # then scripts/deploy.sh applies migrations
 gunzip -c backups/db-<ts>.sql.gz | docker compose -f compose.prod.yaml exec -T db \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1
 tar xzf backups/photos-<ts>.tar.gz -C /var/lib/docker/volumes/tennis-connect_photos/_data

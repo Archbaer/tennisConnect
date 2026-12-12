@@ -34,6 +34,10 @@ rollback() {
 }
 die() { echo "!! $*" >&2; rollback; exit 1; }
 
+if ! printf '%s' "${TC_IMAGE}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*$'; then
+  die "invalid TC_IMAGE (shell metacharacters are not allowed)"
+fi
+
 echo "==> backup"
 ./scripts/backup.sh || die "backup failed, aborting deploy"
 
@@ -52,18 +56,12 @@ done
 psql_db() { $COMPOSE exec -T db psql -U "${POSTGRES_USER:-tennisconnect}" -d "${POSTGRES_DB:-tennisconnect}" -v ON_ERROR_STOP=1 "$@"; }
 
 echo "==> migrations"
-TRACKING="$(psql_db -tA -c "SELECT to_regclass('public.deploy_migrations') IS NOT NULL" | tr -d '[:space:]')"
-if [ "$TRACKING" != "t" ]; then
-  psql_db -c "CREATE TABLE deploy_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())" >/dev/null
-  USERS="$(psql_db -tA -c "SELECT to_regclass('public.users') IS NOT NULL" | tr -d '[:space:]')"
-  if [ "$USERS" = "t" ]; then
-    # Entrypoint applied everything on first boot; seed the tracker.
-    for f in migrations/*.sql; do
-      psql_db -c "INSERT INTO deploy_migrations (name) VALUES ('$(basename "$f")') ON CONFLICT DO NOTHING" >/dev/null
-    done
-    echo "seeded migration tracker from entrypoint-applied schema"
-  fi
-fi
+# deploy.sh is the only migration applier in production (compose.prod.yaml
+# no longer mounts migrations into the Postgres entrypoint): the tracker is
+# the single source of truth, with NO seeding shortcut — an existing schema
+# with no tracker is treated by "apply everything untracked in order", and
+# tracked files only ever come from a successful apply below.
+psql_db -c "CREATE TABLE IF NOT EXISTS deploy_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())" >/dev/null
 APPLIED="$(psql_db -tA -c "SELECT name FROM deploy_migrations ORDER BY name")"
 for f in migrations/*.sql; do
   name="$(basename "$f")"
@@ -71,17 +69,26 @@ for f in migrations/*.sql; do
     *"$name"*) continue ;;
   esac
   echo "applying ${name}"
-  psql_db -f - < "$f" >/dev/null || die "migration ${name} failed"
-  psql_db -c "INSERT INTO deploy_migrations (name) VALUES ('${name}') ON CONFLICT DO NOTHING" >/dev/null
+  # One psql session, one transaction: strip the file's own BEGIN/COMMIT
+  # wrapper (repo convention) and record the tracker row atomically, so a
+  # crash cannot leave an applied-but-untracked migration.
+  { echo "BEGIN;"
+    grep -vE '^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$' "$f"
+    echo "INSERT INTO deploy_migrations (name) VALUES ('${name}') ON CONFLICT DO NOTHING;"
+    echo "COMMIT;"
+  } | psql_db -f - >/dev/null || die "migration ${name} failed"
 done
 
 echo "==> up"
 $COMPOSE up -d || die "compose up failed"
 
 echo "==> smoke https://${DOMAIN}/healthz"
+# TLS verification stays ON for real domains; -k only for local self-signed.
+CURL_K=""
+case "${DOMAIN}" in localhost|127.0.0.1) CURL_K="-k" ;; esac
 ok=""
 for _ in $(seq 1 12); do
-  if curl -fsSk "https://${DOMAIN}/healthz" >/dev/null 2>&1; then ok=1; break; fi
+  if curl -fsS ${CURL_K} "https://${DOMAIN}/healthz" >/dev/null 2>&1; then ok=1; break; fi
   sleep 5
 done
 [ -n "$ok" ] || die "smoke check failed"
