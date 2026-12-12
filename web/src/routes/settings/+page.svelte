@@ -7,6 +7,7 @@ import Icon from '#lib/Icon.svelte';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import MatchingSheet from '#lib/MatchingSheet.svelte';
   import { onMount } from 'svelte';
+  import { pushSupported, subscribeToPush } from '#lib/push';
   import { session } from '#lib/session';
 
   let areaSheet: { open: () => Promise<void> };
@@ -22,6 +23,10 @@ import Icon from '#lib/Icon.svelte';
       digestEnabled = false;
     }
   });
+
+  async function enablePush() {
+    status = await subscribeToPush();
+  }
 
   async function toggleDigest(event: Event) {
     const on = (event.currentTarget as HTMLInputElement).checked;
@@ -141,6 +146,12 @@ import Icon from '#lib/Icon.svelte';
         <input id="digest-toggle" type="checkbox" checked={digestEnabled} onchange={toggleDigest} />
       </label>
       <p class="muted">One email each Monday: new matches and waiting chat requests. Counts only, never message content.</p>
+      {#if pushSupported()}
+        <button class="settings-row" type="button" onclick={enablePush}>
+          <span>Enable notifications on this device</span>
+          <Icon name="chevron-right" class="settings-chevron" />
+        </button>
+      {/if}
     </section>
 
     <section class="sheet-card settings-card" aria-labelledby="settings-about-title">

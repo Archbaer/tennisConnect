@@ -10,6 +10,9 @@ route or background action appears.
   moderation, bans, deletion and private-field disclosure.
 - PostgreSQL is the source of truth. Exact coordinates, e-mail addresses,
   date of birth and photo object keys never leave the server.
+- Web Push endpoints are validated to known push-service hosts (https)
+  before the server POSTs to them; payloads are generic text only.
+  VAPID keys are stable secrets like the email keys.
 - Resend receives a magic-link recipient address at send time. Photos live on
   the host's local disk volume and are served by the API via short-lived
   HMAC-signed URLs; a human reviewer moderates every photo (no automated

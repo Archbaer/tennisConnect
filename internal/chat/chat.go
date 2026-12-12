@@ -42,6 +42,8 @@ type Service struct {
 	// NotifyChatRequest mails the other member about a pending request.
 	// Optional; failures never fail the request itself.
 	NotifyChatRequest func(ctx context.Context, recipientEmail string) error
+	// NotifyPush optionally sends a Web Push notification to the user.
+	NotifyPush func(ctx context.Context, userID string)
 }
 
 type identityInput struct {
@@ -455,6 +457,9 @@ func (s *Service) transition(w http.ResponseWriter, r *http.Request, userID, act
 }
 
 func (s *Service) notify(ctx context.Context, userID string) {
+	if s.NotifyPush != nil {
+		s.NotifyPush(ctx, userID)
+	}
 	if s.NotifyChatRequest == nil {
 		return
 	}

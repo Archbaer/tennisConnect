@@ -86,6 +86,16 @@ Discovery excludes, server-side and in the same repeatable-read query: the viewe
 
 `POST /api/v1/blocks` `{target_id}` is idempotent and returns 204. Blocking hides the pair in both directions in discovery, closes the match for both members (the match list and detail 404), and revokes handle and photo access immediately.
 
+## Web Push
+
+`GET /api/v1/push/public-key` (session) returns the VAPID public key or
+503 when unconfigured. `POST /api/v1/push/subscriptions`
+`{"endpoint","p256dh","auth"}` registers a device (https push-service
+hosts only; upsert by endpoint). `DELETE` with `{"endpoint"}` removes
+it. Notifications fire for chat requests, new matches, and session
+proposed/accepted/declined; payloads are generic (no message content,
+names, or addresses) and dead subscriptions (404/410) are deleted.
+
 ## Play sessions
 
 `POST /api/v1/matches/{id}/sessions` `{"starts_at": RFC3339}` proposes a
