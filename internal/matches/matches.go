@@ -38,6 +38,8 @@ type Service struct {
 	DB         *sql.DB
 	AppBaseURL string
 	Presigner  Presigner
+	// NotifyMatch optionally fires after a new mutual match commits.
+	NotifyMatch func(ctx context.Context, userID string)
 }
 
 type reactionInput struct {
@@ -196,6 +198,9 @@ func (s *Service) CreateReaction(w http.ResponseWriter, r *http.Request, userID 
 	if err := tx.Commit(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
+	}
+	if response.Matched && s.NotifyMatch != nil {
+		s.NotifyMatch(ctx, input.TargetID)
 	}
 	httpapi.WriteJSON(w, http.StatusOK, response)
 }

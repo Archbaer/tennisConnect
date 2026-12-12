@@ -24,6 +24,9 @@ type Config struct {
 	TrustProxy         bool
 	PhotoDir           string
 	MapboxAccessToken  string
+	VAPIDPublicKey     string
+	VAPIDPrivateKey    string
+	VAPIDSubject       string
 	WebDir             string
 	LogLevel           string
 	LogFormat          string
@@ -55,6 +58,9 @@ func Load() (Config, error) {
 		cfg.PhotoDir = ""
 	}
 	cfg.MapboxAccessToken = strings.TrimSpace(os.Getenv("MAPBOX_ACCESS_TOKEN"))
+	cfg.VAPIDPublicKey = strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY"))
+	cfg.VAPIDPrivateKey = strings.TrimSpace(os.Getenv("VAPID_PRIVATE_KEY"))
+	cfg.VAPIDSubject = strings.TrimSpace(os.Getenv("VAPID_SUBJECT"))
 	cfg.WebDir = strings.TrimSpace(os.Getenv("WEB_DIR"))
 	cfg.LogLevel = strings.ToLower(strings.TrimSpace(os.Getenv("LOG_LEVEL")))
 	if cfg.LogLevel == "" {

@@ -27,6 +27,7 @@ import (
 	"tennisconnect/internal/observability"
 	"tennisconnect/internal/photos"
 	"tennisconnect/internal/profile"
+	"tennisconnect/internal/push"
 	"tennisconnect/internal/reviewer"
 	"tennisconnect/internal/safety"
 	"tennisconnect/internal/sessions"
@@ -150,8 +151,13 @@ func Run() error {
 	if cfg.MapboxAccessToken != "" {
 		locationSvc.Geocoder = location.NewMapbox(cfg.MapboxAccessToken)
 	}
+	pushSvc := &push.Service{
+		DB: db, AppBaseURL: cfg.AppBaseURL,
+		PublicKey: cfg.VAPIDPublicKey, PrivateKey: cfg.VAPIDPrivateKey, Subject: cfg.VAPIDSubject,
+	}
 	discoverySvc := &discovery.Service{DB: db, Presigner: photoStore}
-	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Presigner: photoStore}
+	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Presigner: photoStore,
+		NotifyMatch: func(ctx context.Context, userID string) { pushSvc.NotifyKind(ctx, userID, "new_match") }}
 
 	mailer := auth.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom)
 	authSvc := &auth.Service{
@@ -169,9 +175,12 @@ func Run() error {
 		AppBaseURL:         cfg.AppBaseURL,
 		EmailEncryptionKey: cfg.EmailEncryptionKey,
 		NotifyChatRequest:  auth.NewNotificationMailer(cfg.ResendAPIKey, cfg.EmailFrom),
+		NotifyPush: func(ctx context.Context, userID string) {
+			pushSvc.NotifyKind(ctx, userID, "chat_request")
+		},
 	}
 	accountSvc := &account.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
-	sessionsSvc := &sessions.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
+	sessionsSvc := &sessions.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Notify: func(ctx context.Context, userID, kind string) { pushSvc.NotifyKind(ctx, userID, kind) }}
 	digestSvc := &digest.Service{
 		DB:                 db,
 		AppBaseURL:         cfg.AppBaseURL,
@@ -203,6 +212,9 @@ func Run() error {
 	mux.Handle("POST /api/v1/sessions/{id}/cancel", authSvc.RequireUser(sessionsSvc.Cancel))
 	mux.Handle("GET /api/v1/sessions/{id}/calendar.ics", authSvc.RequireUser(sessionsSvc.Calendar))
 	mux.Handle("POST /api/v1/sessions/{id}/outcome", authSvc.RequireUser(sessionsSvc.ReportOutcome))
+	mux.Handle("GET /api/v1/push/public-key", authSvc.RequireUser(pushSvc.PublicKeyHandler))
+	mux.Handle("POST /api/v1/push/subscriptions", authSvc.RequireUser(pushSvc.Subscribe))
+	mux.Handle("DELETE /api/v1/push/subscriptions", authSvc.RequireUser(pushSvc.Unsubscribe))
 	if cfg.WebDir != "" {
 		mux.Handle("/", spaHandler(cfg.WebDir))
 	}
