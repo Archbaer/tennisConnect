@@ -57,18 +57,20 @@ async function enableChatAndSetup(
 
 
 async function expectMessageWithPoll(page: Page, text: string) {
-  const deadline = Date.now() + 30000;
+  // CI browser crypto (PBKDF2 + X3DH per poll) is far slower than local;
+  // the poll budget must fit the 180s test timeout with room for setup.
+  const deadline = Date.now() + 75000;
   while (Date.now() < deadline) {
     const visible = await page.getByText(text).isVisible().catch(() => false);
     if (visible) return;
     await page.getByRole('button', { name: 'Check for new' }).click().catch(() => {});
     await page.waitForTimeout(500);
   }
-  await expect(page.getByText(text)).toBeVisible({ timeout: 5000 });
+  await expect(page.getByText(text)).toBeVisible({ timeout: 15000 });
 }
 
 test('two matched players exchange an encrypted message end to end', async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const contextA = await browser.newContext();
   const contextB = await browser.newContext();
   try {
@@ -121,7 +123,7 @@ test('two matched players exchange an encrypted message end to end', async ({ br
 });
 
 test('exhausted prekey bundle still establishes with reduced protection notice', async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const contextA = await browser.newContext();
   const contextB = await browser.newContext();
   try {
