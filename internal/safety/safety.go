@@ -43,6 +43,7 @@ var categories = map[string]struct{}{
 // evidenceStorage is the private object store for chat screenshots.
 type evidenceStorage interface {
 	Put(ctx context.Context, key string, data []byte) error
+	Delete(ctx context.Context, key string) error
 	PresignGet(ctx context.Context, key string, expires time.Duration) (string, error)
 }
 
@@ -59,6 +60,8 @@ type reportInput struct {
 	Category   string `json:"category"`
 	Details    string `json:"details"`
 	EvidenceID string `json:"evidence_id"`
+	// MatchID binds chat_abuse evidence to one match (required there).
+	MatchID string `json:"match_id"`
 }
 
 type reportItem struct {
@@ -133,15 +136,31 @@ func (s *Service) Report(w http.ResponseWriter, r *http.Request, userID string) 
 	}
 	var evidenceArg any
 	if input.Category == "chat_abuse" {
-		if !validUUID(input.EvidenceID) {
+		if !validUUID(input.EvidenceID) || !validUUID(input.MatchID) {
 			httpapi.WriteError(w, http.StatusBadRequest, "evidence required")
 			return
 		}
-		var evidenceKey string
+		// Evidence is bound to one match and the other party of that match
+		// is the only valid chat_abuse target (spec 011/#95): a screenshot
+		// from another conversation can never substantiate this report.
+		var otherParty string
 		err := tx.QueryRowContext(ctx, `
+			SELECT CASE WHEN user_low = $2 THEN user_high::text ELSE user_low::text END
+			FROM matches WHERE id = $1 AND ($2 = user_low OR $2 = user_high)`,
+			input.MatchID, userID).Scan(&otherParty)
+		if err != nil {
+			httpapi.WriteError(w, http.StatusBadRequest, "evidence required")
+			return
+		}
+		if otherParty != input.TargetID {
+			httpapi.WriteError(w, http.StatusBadRequest, "evidence does not match this report")
+			return
+		}
+		var evidenceKey string
+		err = tx.QueryRowContext(ctx, `
 			SELECT object_key FROM chat_evidence
-			WHERE id = $1 AND uploader_id = $2 AND used_at IS NULL FOR UPDATE`,
-			input.EvidenceID, userID).Scan(&evidenceKey)
+			WHERE id = $1 AND uploader_id = $2 AND used_at IS NULL AND match_id = $3 FOR UPDATE`,
+			input.EvidenceID, userID, input.MatchID).Scan(&evidenceKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpapi.WriteError(w, http.StatusBadRequest, "evidence required")
 			return
@@ -527,8 +546,44 @@ func (s *Service) UploadEvidence(w http.ResponseWriter, r *http.Request, userID 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
+	matchID := strings.ToLower(r.FormValue("match_id"))
+	if !validUUID(matchID) {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid match")
+		return
+	}
+	// Lock the uploader row so the hourly cap check and the insert are
+	// atomic against concurrent uploads (#96); party/block checks bind the
+	// evidence to this match from the start (#95).
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	defer tx.Rollback()
+	var lockedID string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", userID).Scan(&lockedID); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	var isParty bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM matches m
+			WHERE m.id = $1 AND ($2 = m.user_low OR $2 = m.user_high)
+				AND NOT EXISTS (
+					SELECT 1 FROM blocks b
+					WHERE (b.blocker_id = $2 AND b.blocked_id = CASE WHEN m.user_low = $2 THEN m.user_high ELSE m.user_low END)
+						OR (b.blocked_id = $2 AND b.blocker_id = CASE WHEN m.user_low = $2 THEN m.user_high ELSE m.user_low END)
+				))`, matchID, userID).Scan(&isParty); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if !isParty {
+		httpapi.WriteError(w, http.StatusNotFound, "match not found")
+		return
+	}
 	var recent int
-	if err := s.DB.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT count(*) FROM chat_evidence
 		WHERE uploader_id = $1 AND created_at > now() - interval '1 hour'`, userID).Scan(&recent); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -549,10 +604,17 @@ func (s *Service) UploadEvidence(w http.ResponseWriter, r *http.Request, userID 
 		return
 	}
 	var evidenceID string
-	err = s.DB.QueryRowContext(ctx, `
-		INSERT INTO chat_evidence (uploader_id, object_key) VALUES ($1, $2) RETURNING id::text`,
-		userID, objectKey).Scan(&evidenceID)
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO chat_evidence (uploader_id, object_key, match_id) VALUES ($1, $2, $3) RETURNING id::text`,
+		userID, objectKey, matchID).Scan(&evidenceID)
 	if err != nil {
+		// Do not orphan the stored object when the row cannot be recorded.
+		_ = s.Storage.Delete(ctx, objectKey)
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		_ = s.Storage.Delete(ctx, objectKey)
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
