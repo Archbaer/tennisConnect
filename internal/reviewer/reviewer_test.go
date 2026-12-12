@@ -8,11 +8,37 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"tennisconnect/internal/testutil"
 )
+
+var linksMu sync.Mutex
+
+func waitForLinks(t *testing.T, links *[]string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		linksMu.Lock()
+		n := len(*links)
+		linksMu.Unlock()
+		if n >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	linksMu.Lock()
+	defer linksMu.Unlock()
+	t.Fatalf("links = %d, want at least %d (async send)", len(*links), want)
+}
+
+func linkAt(links *[]string, i int) string {
+	linksMu.Lock()
+	defer linksMu.Unlock()
+	return (*links)[i]
+}
 
 func newTestReviewer(t *testing.T) (*Service, *[]string) {
 	t.Helper()
@@ -24,6 +50,8 @@ func newTestReviewer(t *testing.T) (*Service, *[]string) {
 		EmailEncryptionKey: bytes.Repeat([]byte{1}, 32),
 		EmailHMACKey:       bytes.Repeat([]byte{2}, 32),
 		SendMagicLink: func(_ context.Context, _ string, link string) error {
+			linksMu.Lock()
+			defer linksMu.Unlock()
 			*links = append(*links, link)
 			return nil
 		},
@@ -85,10 +113,8 @@ func TestReviewerFlowRequiresAndAcceptsMFA(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("request link status = %d, body = %s", response.Code, response.Body.String())
 	}
-	if len(*links) != 1 {
-		t.Fatalf("links = %d", len(*links))
-	}
-	link, err := url.Parse((*links)[0])
+	waitForLinks(t, links, 1)
+	link, err := url.Parse(linkAt(links, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
