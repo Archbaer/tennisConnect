@@ -23,3 +23,5 @@ web/e2e/.auth.json
 .opencode/
 .ignore
 specs/
+.deploy-state
+backups/
