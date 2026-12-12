@@ -94,7 +94,7 @@ Provider failures log only provider, operation and a fixed error class.
 
 ## Sink and retention
 
-Target deployment is AWS App Runner, which ships stdout to CloudWatch Logs.
+Target deployment is a single VM (see docs/deploy.md); stdout goes to container logs (`docker logs`).
 
 - `/tennisconnect/app`: 30 days, request/provider/cleanup events, restricted read.
 - `/tennisconnect/audit`: 365 days for auth/safety/account events, tighter IAM.

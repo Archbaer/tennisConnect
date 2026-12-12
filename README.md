@@ -1,6 +1,6 @@
 # Tennis Connect
 
-Adult-only UK tennis matchmaking. Safety-first Go API, PostGIS discovery, private photos, static SvelteKit client.
+Adult-only UK tennis matchmaking. Safety-first Go API, grid-snapped location discovery, local private photos, static SvelteKit client — deployed as a single-host stack (spec 005).
 
 ## Stack
 
@@ -8,14 +8,13 @@ Adult-only UK tennis matchmaking. Safety-first Go API, PostGIS discovery, privat
 flowchart LR
   B[Player browser] --> W[SvelteKit static]
   W -->|same-origin cookies| A[Go 1.26 API]
-  A --> PG[(PostgreSQL 18 + PostGIS)]
-  A --> S3[Private S3 photos]
+  A --> PG[(PostgreSQL 18 alpine)]
+  A --> PH[Local photo volume<br/>HMAC-signed URLs]
   A --> RS[Resend magic links]
-  A --> SE[Sightengine moderation]
-  A --> MB[Mapbox area lookup]
-  CI[GitHub Actions: 8 required checks] --> IMG[Distroless image]
-  IMG --> AR[App Runner x2 planned]
-  PG --> RDS[(Private RDS planned)]
+  A --> MB[Mapbox area lookup<br/>optional]
+  RV[Human reviewers] --> A
+  CI[GitHub Actions: 8 required checks] --> IMG[GHCR arm64 distroless image]
+  IMG --> VM[Single VM: Caddy + api + db<br/>compose.prod.yaml]
 ```
 
 ## Core flows
@@ -24,22 +23,21 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  U[Upload URL] --> P[Browser PUT]
-  P --> V[Validate · strip EXIF · resize]
-  V --> M{Sightengine}
-  M -->|clean| A[Approved]
-  M -->|unsafe| R[Rejected]
-  M -->|uncertain| Q[Pending]
+  U[Upload] --> P[Browser POST]
+  P --> V[Validate · strip EXIF · resize · thumbnail]
+  V --> Q[Pending — never auto-approved]
+  Q --> M{Reviewer}
+  M -->|approve| A[Approved]
+  M -->|reject| R[Rejected · deleted]
   A --> D[Discovery eligible]
-  R --> X[Object deleted]
-  Q --> X2[Not visible · manual retry]
+  Q --> X2[Not visible while pending]
 ```
 
 ### Discovery to match
 
 ```mermaid
 flowchart LR
-  E[Profile + area + approved photo] --> G[PostGIS radius]
+  E[Profile + area + approved photo] --> G[Snapped lat/lng radius<br/>bbox + haversine]
   G --> F[Gender · age · skill · availability]
   F --> C[Whole-mile cards]
   C --> L[Like / pass]
@@ -60,7 +58,7 @@ flowchart LR
   B --> A[One 14-day appeal]
   DEL[Delete account] --> H[Hide + revoke sessions]
   H --> W[30-day recovery window]
-  W --> P[Purge rows · S3 lifecycle]
+  W --> P[Purge rows · delete photo files]
 ```
 
 ## Technical decisions
@@ -68,10 +66,10 @@ flowchart LR
 | Decision | Reason |
 | --- | --- |
 | Go stdlib `net/http`, pgx v5 | Small surface, explicit routing and SQL |
-| PostgreSQL/PostGIS source of truth | Radius, travel and filters run server-side |
+| PostgreSQL (vanilla, no PostGIS) source of truth | Snapped lat/lng bbox + haversine, travel and filters run server-side |
 | Whole-mile distance buckets | Prevents coordinate triangulation |
-| Presigned S3 uploads and reads | API never receives or serves raw image bytes |
-| Synchronous, fail-closed moderation | Provider failure never auto-approves |
+| Local photo volume + HMAC-signed URLs | API serves bytes auth-gated; keys/paths never exposed |
+| Human reviewer moderation, fail-closed | Pending photos are invisible; no automated approval |
 | Static SvelteKit + Bootstrap CSS served by Go | Same-origin cookies, no CORS layer, no CDN |
 | Separate reviewer identity + TOTP | No shared admin account; MFA on every review |
 | Rebase-only PRs, 8 required checks | Linear history, CI as the merge gate |
@@ -89,13 +87,13 @@ flowchart LR
 
 | Area | State |
 | --- | --- |
-| Backend Tasks 1–7 | Shipped: auth, profiles, photos, location, discovery, matches, safety/account |
-| Frontend | Shipped: onboarding, discovery, matches, profile, safety, account, reviewer console |
+| Backend | Shipped: auth, profiles, photos, location, discovery, matches, safety/account, E2E chat, sessions, digest, Web Push |
+| Frontend | Shipped: onboarding, discovery, matches + session booking, profile, safety, chat, account, reviewer console |
 | Deployable image | Shipped: multi-stage distroless, non-root, container smoke test |
 | Production load and dense-city capacity | Unproven on production-like hardware |
 | iOS Safari / Android Chrome | Manual pass still open |
-| PITR, RPO/RTO drills | Still open |
-| CD | Deferred; `main` deploys nothing |
+| Backups / restore drill | Nightly backup script shipped; drill on the real VM still open |
+| CD | Shipped: green merges to `main` auto-deploy (GHCR + SSH); host provisioning pending |
 
 ## Docs
 
