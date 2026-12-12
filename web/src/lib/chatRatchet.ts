@@ -272,7 +272,17 @@ export async function x3dhRespond(args: {
 
 // ---------- seal / open ----------
 
+// Clone-commit wrappers (#92): work on a deep copy and only publish the
+// mutated state back onto the caller's object after success, so a failed
+// open/seal (e.g. forged header) cannot destroy keys or desync the chain.
 export async function ratchetSeal(state: RatchetState, textBytes: Uint8Array): Promise<{ ciphertext: Uint8Array; nonce: Uint8Array; header: RatchetHeader }> {
+  const working = structuredClone(state);
+  const sealed = await ratchetSealInner(working, textBytes);
+  Object.assign(state, working);
+  return sealed;
+}
+
+async function ratchetSealInner(state: RatchetState, textBytes: Uint8Array): Promise<{ ciphertext: Uint8Array; nonce: Uint8Array; header: RatchetHeader }> {
   if (!state.cks || !state.dhsPubB64) throw new Error('No sending chain. Establish first.');
   const [mk, nextCk] = await kdfCk(b64decode(state.cks), state.matchId, state.me, 'send');
   state.cks = b64encode(nextCk);
@@ -281,11 +291,20 @@ export async function ratchetSeal(state: RatchetState, textBytes: Uint8Array): P
   const key = await aesKey(mk);
   const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce as BufferSource }, key, textBytes as BufferSource);
   state.ns += 1;
-  state.opkId = undefined;
+  // NOTE (#93): opkId is intentionally retained until the session is
+  // replaced — clearing it at seal time made failed-POST retries seal
+  // without the OPK, diverging from the responder's X3DH secret.
   return { ciphertext: new Uint8Array(sealed), nonce, header };
 }
 
 export async function ratchetOpen(state: RatchetState, header: RatchetHeader, ciphertext: Uint8Array, nonce: Uint8Array): Promise<Uint8Array> {
+  const working = structuredClone(state);
+  const opened = await ratchetOpenInner(working, header, ciphertext, nonce);
+  Object.assign(state, working);
+  return opened;
+}
+
+async function ratchetOpenInner(state: RatchetState, header: RatchetHeader, ciphertext: Uint8Array, nonce: Uint8Array): Promise<Uint8Array> {
   const skippedId = `${header.dhPub}:${header.n}`;
   const skipped = state.skipped[skippedId];
   if (skipped) {
