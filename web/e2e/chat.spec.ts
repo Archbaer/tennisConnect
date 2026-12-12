@@ -66,6 +66,10 @@ async function expectMessageWithPoll(page: Page, text: string) {
     await page.getByRole('button', { name: 'Check for new' }).click().catch(() => {});
     await page.waitForTimeout(500);
   }
+  // Diagnostics for CI-only decrypt failures: dump visible page text so the
+  // job log shows whether B is locked, placeholdered, or error-blocked.
+  const pageText = await page.locator('body').innerText().catch(() => '<unavailable>');
+  console.log('[expectMessageWithPoll-timeout] text=' + text + ' pageText=' + pageText.slice(0, 900));
   await expect(page.getByText(text)).toBeVisible({ timeout: 15000 });
 }
 
