@@ -72,7 +72,7 @@ scripts/deploy.sh` on the host.
    applies only untracked migrations, restarts, smokes, and rolls the
    api image back on failure. Manual `psql` application bypasses the
    tracker and must be followed by inserting the filename into
-   `deploy_migrations`. 
+   `deploy_migrations`.
 
 ## Backups and restore
 
