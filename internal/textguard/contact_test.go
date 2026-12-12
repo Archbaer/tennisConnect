@@ -115,3 +115,28 @@ func TestCheckColonAndKeycapPhoneSeparators(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckDigitScriptsAndUnderscoreForms(t *testing.T) {
+	blocked := []string{
+		// Sinhala digits (U+0DE6 block) spelling 07700900123.
+		"\u0de6\u0ded\u0ded\u0de6\u0de6\u0def\u0de6\u0de6\u0de7\u0de8\u0de9",
+		// Adlam digits (U+1E950 block) spelling 07700900123.
+		"\U0001e950\U0001e957\U0001e957\U0001e950\U0001e950\U0001e959\U0001e950\U0001e950\U0001e951\U0001e952\U0001e953",
+		"alex_at_example.com",
+		"alex {at} example {dot} com",
+		"alex_at example dot com",
+	}
+	for _, in := range blocked {
+		if reason, found := Check(in); !found {
+			t.Errorf("Check(%q) allowed, want blocked", in)
+		} else if reason == "" {
+			t.Errorf("Check(%q) blocked with empty reason", in)
+		}
+	}
+	allowed := []string{"hello_world", "meet at 5", "look_at_this later"}
+	for _, in := range allowed {
+		if _, found := Check(in); found {
+			t.Errorf("Check(%q) blocked, want allowed", in)
+		}
+	}
+}

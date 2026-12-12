@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -177,10 +178,16 @@ func (s *Service) RequestLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link := s.AppBaseURL + "/reviewer/verify?token=" + pair.token
-	if err := s.SendMagicLink(ctx, email, link); err != nil {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return
-	}
+	// Send asynchronously (#81): the synchronous provider call made the
+	// known-address path measurably slower than the dummy-write unknown
+	// path, an enumeration oracle. Both paths now return after DB work.
+	go func() {
+		sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.SendMagicLink(sendCtx, email, link); err != nil {
+			slog.Warn("reviewer link send failed", "event", "reviewer.link_send_failed", "error_kind", "provider_failed")
+		}
+	}()
 	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"message": "check your email"})
 }
 
@@ -255,7 +262,7 @@ func (s *Service) VerifyLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
+		Name:     s.cookieNameFor(),
 		Value:    pair.token,
 		Path:     "/",
 		MaxAge:   int(sessionLife.Seconds()),
@@ -270,9 +277,19 @@ func (s *Service) VerifyLink(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"message": "verify mfa"})
 }
 
+// cookieNameFor prefixes the reviewer cookie with __Host- when Secure,
+// mirroring auth cookies (#82): browsers reject same-name cookies planted
+// from sibling subdomains that would otherwise shadow this session.
+func (s *Service) cookieNameFor() string {
+	if s.CookieSecure {
+		return "__Host-" + CookieName
+	}
+	return CookieName
+}
+
 func (s *Service) requireSession(w http.ResponseWriter, r *http.Request) (string, bool) {
 	httpapi.PreventCaching(w)
-	cookie, err := r.Cookie(CookieName)
+	cookie, err := r.Cookie(s.cookieNameFor())
 	if err != nil || !validToken(cookie.Value) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return "", false
@@ -307,7 +324,7 @@ func (s *Service) RequireReviewer(next func(http.ResponseWriter, *http.Request, 
 		err := s.DB.QueryRowContext(ctx, `
 			SELECT mfa_at FROM reviewer_sessions
 			WHERE token_hash = $1 AND expires_at > now()`,
-			tokenHash(mustCookie(r))).Scan(&mfaAt)
+			tokenHash(s.mustCookie(r))).Scan(&mfaAt)
 		if err != nil || !mfaAt.Valid {
 			httpapi.WriteError(w, http.StatusForbidden, "mfa required")
 			return
@@ -316,8 +333,8 @@ func (s *Service) RequireReviewer(next func(http.ResponseWriter, *http.Request, 
 	}
 }
 
-func mustCookie(r *http.Request) string {
-	cookie, err := r.Cookie(CookieName)
+func (s *Service) mustCookie(r *http.Request) string {
+	cookie, err := r.Cookie(s.cookieNameFor())
 	if err != nil {
 		return ""
 	}
@@ -331,7 +348,7 @@ func (s *Service) SignOut(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	if cookie, err := r.Cookie(CookieName); err == nil && validToken(cookie.Value) {
+	if cookie, err := r.Cookie(s.cookieNameFor()); err == nil && validToken(cookie.Value) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if _, err := s.DB.ExecContext(ctx, "DELETE FROM reviewer_sessions WHERE token_hash = $1",
@@ -345,8 +362,12 @@ func (s *Service) SignOut(w http.ResponseWriter, r *http.Request) {
 }
 
 func clearCookie(w http.ResponseWriter, secure bool) {
+	name := CookieName
+	if secure {
+		name = "__Host-" + CookieName
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
+		Name:     name,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,

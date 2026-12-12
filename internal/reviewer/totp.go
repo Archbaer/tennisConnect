@@ -132,12 +132,21 @@ func (s *Service) EnrollMFA(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
 	var enrolledAt sql.NullTime
-	if err := s.DB.QueryRowContext(ctx, "SELECT mfa_enrolled_at FROM reviewers WHERE id = $1", reviewerID).Scan(&enrolledAt); err != nil {
+	var pendingSecret []byte
+	if err := s.DB.QueryRowContext(ctx, "SELECT mfa_enrolled_at, totp_secret_encrypted FROM reviewers WHERE id = $1", reviewerID).Scan(&enrolledAt, &pendingSecret); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
 	if enrolledAt.Valid {
 		httpapi.WriteError(w, http.StatusConflict, "mfa already enrolled")
+		return
+	}
+	if len(pendingSecret) > 0 {
+		// A secret is already pending confirmation (#83): rotating it from
+		// any session would let a stolen pre-enrollment session bind the
+		// attacker's authenticator. Complete the pending enrollment or
+		// have an operator clear the secret.
+		httpapi.WriteError(w, http.StatusConflict, "mfa enrollment already pending")
 		return
 	}
 	secret, err := newTOTPSecret()

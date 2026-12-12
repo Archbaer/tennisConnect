@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -102,14 +103,43 @@ func (s *Service) unsubscribeToken(userID string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// Unsubscribe serves GET /api/v1/account/email-unsubscribe?u=&token=
-// Capability link from digest emails; no session required.
-func (s *Service) Unsubscribe(w http.ResponseWriter, r *http.Request) {
+// ConfirmUnsubscribe serves GET /api/v1/account/email-unsubscribe?u=&token=
+// It NEVER mutates state (#85): link prefetchers/scanners following the
+// emailed URL must not silently unsubscribe anyone. It renders a
+// confirmation form whose POST performs the unsubscribe.
+func (s *Service) ConfirmUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	httpapi.PreventCaching(w)
 	userID := r.URL.Query().Get("u")
 	token := r.URL.Query().Get("token")
-	expected := s.unsubscribeToken(userID)
-	if userID == "" || !hmac.Equal([]byte(token), []byte(expected)) {
+	if userID == "" || !hmac.Equal([]byte(token), []byte(s.unsubscribeToken(userID))) {
+		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Unsubscribe</title></head><body>
+<h1>Tennis Connect weekly digest</h1>
+<p>Confirm: stop receiving the weekly digest email?</p>
+<form method="post" action="/api/v1/account/email-unsubscribe">
+<input type="hidden" name="u" value="%s">
+<input type="hidden" name="token" value="%s">
+<button type="submit">Unsubscribe</button>
+</form></body></html>`, html.EscapeString(userID), html.EscapeString(token))
+}
+
+// Unsubscribe serves POST /api/v1/account/email-unsubscribe (form fields
+// u, token). This is the state-changing step, reached only by an explicit
+// submit from the confirmation page.
+func (s *Service) Unsubscribe(w http.ResponseWriter, r *http.Request) {
+	httpapi.PreventCaching(w)
+	if err := r.ParseForm(); err != nil {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	userID := r.PostForm.Get("u")
+	token := r.PostForm.Get("token")
+	if userID == "" || !hmac.Equal([]byte(token), []byte(s.unsubscribeToken(userID))) {
 		httpapi.WriteError(w, http.StatusForbidden, "forbidden")
 		return
 	}

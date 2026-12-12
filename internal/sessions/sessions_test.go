@@ -307,3 +307,24 @@ func TestOutcomeValidationAndList(t *testing.T) {
 		t.Fatalf("bob must not see alice's outcome: %s", rec.Body.String())
 	}
 }
+
+func TestProposeRateLimit(t *testing.T) {
+	testutil.ResetTables(t)
+	svc := newSvc()
+	alice := insertUser(t)
+	bob := insertUser(t)
+	matchID := insertMatch(t, alice, bob)
+	for i := 0; i < 20; i++ {
+		if _, err := testutil.DB.Exec(`
+			INSERT INTO play_sessions (match_id, proposer_id, starts_at)
+			VALUES ($1, $2, now() + interval '3 days' + make_interval(hours => $3))`,
+			matchID, alice, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	svc.Propose(rec, proposeReq(matchID, time.Now().Add(96*time.Hour).UTC().Format(time.RFC3339)), alice)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("21st proposal = %d, want 429: %s", rec.Code, rec.Body.String())
+	}
+}

@@ -33,19 +33,30 @@ var (
 	atDotPhrase = regexp.MustCompile(`(?i)\b[A-Za-z0-9._%+\-]+\s+at\s+[A-Za-z0-9\-]+(?:\s+dot\s+[A-Za-z0-9\-]+)+\b`)
 	atWord      = regexp.MustCompile(`(?i)\s+at\s+`)
 	dotWord     = regexp.MustCompile(`(?i)\s+dot\s+`)
-	parenAt     = regexp.MustCompile(`(?i)\s*[\(\[]\s*at\s*[\)\]]\s*`)
-	parenDot    = regexp.MustCompile(`(?i)\s*[\(\[]\s*dot\s*[\)\]]\s*`)
-	colonRun    = regexp.MustCompile(`\d[\d:]*\d`)
-	clockRange  = regexp.MustCompile(`^([01]?\d|2[0-3]):[0-5]\d(?:-([01]?\d|2[0-3]):[0-5]\d)?$`)
+	parenAt     = regexp.MustCompile(`(?i)\s*[\(\[\{]\s*at\s*[\)\]\}]\s*`)
+	parenDot    = regexp.MustCompile(`(?i)\s*[\(\[\{]\s*dot\s*[\)\]\}]\s*`)
+	underAt     = regexp.MustCompile(`(?i)(?:_at_|\s+at_|_at\s)`)
+	underDot    = regexp.MustCompile(`(?i)(?:_dot_|\s+dot_|_dot\s)`)
+	// "alex@ example dot com" (after underscore folding): dot-words
+	// following an already-folded @ still form a domain.
+	atDotAfterAt = regexp.MustCompile(`(?i)\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\s+dot\s+[A-Za-z0-9\-]+)+\b`)
+	colonRun     = regexp.MustCompile(`\d[\d:]*\d`)
+	clockRange   = regexp.MustCompile(`^([01]?\d|2[0-3]):[0-5]\d(?:-([01]?\d|2[0-3]):[0-5]\d)?$`)
 )
 
 var digitBlocks = []rune{
-	'\u0660', '\u06F0', // Arabic-Indic, Eastern Arabic-Indic
+	'\u0660', '\u06F0', '\u07C0', // Arabic-Indic, Eastern Arabic, Nko
 	'\u0966', '\u09E6', '\u0A66', '\u0AE6', '\u0B66', '\u0BE6', // Indic
-	'\u0C66', '\u0CE6', '\u0D66', '\u0E50', '\u0ED0', '\u0F20',
+	'\u0C66', '\u0CE6', '\u0D66', '\u0DE6', '\u0E50', '\u0ED0', '\u0F20',
 	'\u1040', '\u1090', '\u17E0', '\u1810', '\u1946', '\u19D0',
 	'\u1B50', '\u1BB0', '\u1C40', '\u1C50', '\uA620', '\uA8D0',
-	'\uA900', '\uA9D0', '\uAA50', '\uABF0', '\U000104A0',
+	'\uA900', '\uA9D0', '\uAA50', '\uABF0',
+	'\U000104A0', '\U00010D30', '\U00011066', '\U000110F0', '\U00011136',
+	'\U000111D0', '\U000112F0', '\U00011450', '\U000114D0', '\U00011650',
+	'\U000116C0', '\U00011730', '\U000118E0', '\U00011950', '\U00011C50',
+	'\U00011D50', '\U00011DA0', '\U00011F50', '\U00016A60', '\U00016AC0',
+	'\U00016B50', '\U0001D7CE', '\U0001E140', '\U0001E2F0', '\U0001E950',
+	'\U0001FBF0',
 }
 
 // foldDigit maps a decimal digit from a supported script to ASCII. NFKC
@@ -177,6 +188,11 @@ func phoneCandidate(text string, pattern *regexp.Regexp) bool {
 func foldAtDot(text string) string {
 	text = parenAt.ReplaceAllString(text, "@")
 	text = parenDot.ReplaceAllString(text, ".")
+	text = underAt.ReplaceAllString(text, "@")
+	text = underDot.ReplaceAllString(text, ".")
+	text = atDotAfterAt.ReplaceAllStringFunc(text, func(phrase string) string {
+		return dotWord.ReplaceAllString(phrase, ".")
+	})
 	return atDotPhrase.ReplaceAllStringFunc(text, func(phrase string) string {
 		phrase = atWord.ReplaceAllString(phrase, "@")
 		return dotWord.ReplaceAllString(phrase, ".")

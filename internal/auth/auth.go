@@ -7,8 +7,10 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net"
@@ -246,6 +248,33 @@ func (a *Service) RequestLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	// A pending unexpired link bound to another browser must neither be
+	// replaced nor burn the owner's email budget (#80): anyone who knows
+	// the address could otherwise kill the victim's live link and lock
+	// them out for the window by spending all 5 attempts from elsewhere.
+	// The binding cookie holds hex(sha256(token)) == hex(token_hash).
+	var existingHash []byte
+	var existingExpiry time.Time
+	qerr := a.DB.QueryRowContext(ctx,
+		"SELECT token_hash, expires_at FROM login_tokens WHERE email_lookup_hmac = $1",
+		a.lookupHMAC(email)).Scan(&existingHash, &existingExpiry)
+	if qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if qerr == nil && existingExpiry.After(now) {
+		bound := false
+		if cookie, cerr := r.Cookie(linkCookieNameFor(a.CookieSecure)); cerr == nil {
+			bound = subtle.ConstantTimeCompare(
+				[]byte(cookie.Value), []byte(hex.EncodeToString(existingHash))) == 1
+		}
+		if !bound {
+			// Indistinguishable from success; the original link stays valid.
+			slog.Info("auth.link_requested", "event", "auth.link_requested")
+			httpapi.WriteJSON(w, http.StatusOK, map[string]string{"message": "check your email"})
+			return
+		}
+	}
 	allowed, retryAfter, err := a.allowAuthAttempt(ctx, "email", email, 5, now)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")

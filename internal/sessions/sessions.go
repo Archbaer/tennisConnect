@@ -43,8 +43,12 @@ type sessionListResponse struct {
 
 // pairForMatch returns the two player IDs of a match the user belongs to.
 // Blocked pairs and non-members are indistinguishable from missing (404).
-func (s *Service) pairForMatch(ctx context.Context, matchID, userID string) (low, high string, ok bool, err error) {
-	err = s.DB.QueryRowContext(ctx, `
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func (s *Service) pairForMatch(ctx context.Context, q rowQuerier, matchID, userID string) (low, high string, ok bool, err error) {
+	err = q.QueryRowContext(ctx, `
 		SELECT m.user_low, m.user_high
 		FROM matches m
 		WHERE m.id = $1 AND ($2 = m.user_low OR $2 = m.user_high)
@@ -103,7 +107,20 @@ func (s *Service) Propose(w http.ResponseWriter, r *http.Request, userID string)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
-	low, high, ok, err := s.pairForMatch(ctx, matchID, userID)
+	// Lock the proposer row so the hourly cap (#86) and insert are atomic;
+	// without it a matched user could spam unlimited proposal pushes.
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	defer tx.Rollback()
+	var lockedID string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", userID).Scan(&lockedID); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	low, high, ok, err := s.pairForMatch(ctx, tx, matchID, userID)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -112,12 +129,24 @@ func (s *Service) Propose(w http.ResponseWriter, r *http.Request, userID string)
 		httpapi.WriteError(w, http.StatusNotFound, "match not found")
 		return
 	}
+	var recent int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*) FROM play_sessions
+		WHERE proposer_id = $1 AND created_at > now() - interval '1 hour'`, userID).Scan(&recent); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if recent >= 20 {
+		w.Header().Set("Retry-After", "3600")
+		httpapi.WriteError(w, http.StatusTooManyRequests, "too many proposals")
+		return
+	}
 	other := high
 	if userID == high {
 		other = low
 	}
 	var row sessionRow
-	err = s.DB.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO play_sessions (match_id, proposer_id, starts_at)
 		VALUES ($1, $2, $3)
 		RETURNING id, match_id, proposer_id, starts_at, status, created_at`,
@@ -127,6 +156,10 @@ func (s *Service) Propose(w http.ResponseWriter, r *http.Request, userID string)
 			httpapi.WriteError(w, http.StatusConflict, "session already proposed for that time")
 			return
 		}
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
@@ -151,7 +184,7 @@ func (s *Service) ListForMatch(w http.ResponseWriter, r *http.Request, userID st
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
 	defer cancel()
-	low, high, ok, err := s.pairForMatch(ctx, matchID, userID)
+	low, high, ok, err := s.pairForMatch(ctx, s.DB, matchID, userID)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
