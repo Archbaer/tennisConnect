@@ -565,6 +565,7 @@ import Icon from '#lib/Icon.svelte';
     if (!file) return;
     const form = new FormData();
     form.append('evidence', file);
+    form.append('match_id', match.match_id);
     try {
       const upload = await api('/api/v1/safety/chat-evidence', { method: 'POST', body: form });
       const { evidence_id: evidenceId } = (await upload.json()) as { evidence_id: string };
@@ -574,7 +575,8 @@ import Icon from '#lib/Icon.svelte';
           target_id: match.player_id,
           category: 'chat_abuse',
           details: '',
-          evidence_id: evidenceId
+          evidence_id: evidenceId,
+          match_id: match.match_id
         })
       });
       showToast('Report sent with your screenshot. Thank you.');

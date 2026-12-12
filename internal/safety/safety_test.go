@@ -212,6 +212,11 @@ func (f *fakeEvidenceStorage) Put(_ context.Context, key string, data []byte) er
 	return nil
 }
 
+func (f *fakeEvidenceStorage) Delete(_ context.Context, key string) error {
+	delete(f.objects, key)
+	return nil
+}
+
 func (f *fakeEvidenceStorage) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
 	if _, ok := f.objects[key]; !ok {
 		return "", errors.New("missing")
@@ -219,10 +224,32 @@ func (f *fakeEvidenceStorage) PresignGet(_ context.Context, key string, _ time.D
 	return "https://evidence.example.test/" + key, nil
 }
 
-func uploadEvidence(t *testing.T, svc *Service, userID string) (*httptest.ResponseRecorder, string) {
+// matchBetween returns the match row for a pair, creating it if absent.
+func matchBetween(t *testing.T, a, b string) string {
+	t.Helper()
+	low, high := a, b
+	if high < low {
+		low, high = high, low
+	}
+	var id string
+	err := testutil.DB.QueryRow("SELECT id::text FROM matches WHERE user_low = $1 AND user_high = $2", low, high).Scan(&id)
+	if err == nil {
+		return id
+	}
+	if err := testutil.DB.QueryRow(`
+		INSERT INTO matches (user_low, user_high) VALUES ($1, $2) RETURNING id::text`, low, high).Scan(&id); err != nil {
+		t.Fatalf("insert match: %v", err)
+	}
+	return id
+}
+
+func uploadEvidence(t *testing.T, svc *Service, userID, matchID string) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("match_id", matchID); err != nil {
+		t.Fatal(err)
+	}
 	part, err := writer.CreateFormFile("evidence", "screenshot.png")
 	if err != nil {
 		t.Fatal(err)
@@ -249,9 +276,9 @@ func uploadEvidence(t *testing.T, svc *Service, userID string) (*httptest.Respon
 	return response, decoded.EvidenceID
 }
 
-func chatAbuseReport(t *testing.T, svc *Service, reporterID, targetID, evidenceID string) *httptest.ResponseRecorder {
+func chatAbuseReport(t *testing.T, svc *Service, reporterID, targetID, evidenceID, matchID string) *httptest.ResponseRecorder {
 	t.Helper()
-	body := fmt.Sprintf(`{"target_id":%q,"category":"chat_abuse","details":"","evidence_id":%q}`, targetID, evidenceID)
+	body := fmt.Sprintf(`{"target_id":%q,"category":"chat_abuse","details":"","evidence_id":%q,"match_id":%q}`, targetID, evidenceID, matchID)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/reports", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -275,11 +302,11 @@ func TestChatAbuseReportRequiresEvidence(t *testing.T) {
 	target := testutil.InsertUser(t, "target@example.com")
 	insertProfile(t, target, "Target")
 
-	if response := chatAbuseReport(t, svc, reporter, target, ""); response.Code != http.StatusBadRequest {
+	if response := chatAbuseReport(t, svc, reporter, target, "", matchBetween(t, reporter, target)); response.Code != http.StatusBadRequest {
 		t.Fatalf("chat_abuse without evidence = %d, want 400", response.Code)
 	}
-	_, evidenceID := uploadEvidence(t, svc, reporter)
-	response := chatAbuseReport(t, svc, reporter, target, evidenceID)
+	_, evidenceID := uploadEvidence(t, svc, reporter, matchBetween(t, reporter, target))
+	response := chatAbuseReport(t, svc, reporter, target, evidenceID, matchBetween(t, reporter, target))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("chat_abuse with evidence = %d: %s", response.Code, response.Body.String())
 	}
@@ -305,8 +332,8 @@ func TestUpholdStrikeFlowWatchlistsThenBans(t *testing.T) {
 		t.Fatalf("insert identity: %v", err)
 	}
 
-	_, evidence1 := uploadEvidence(t, svc, reporter)
-	first := chatAbuseReport(t, svc, reporter, target, evidence1)
+	_, evidence1 := uploadEvidence(t, svc, reporter, matchBetween(t, reporter, target))
+	first := chatAbuseReport(t, svc, reporter, target, evidence1, matchBetween(t, reporter, target))
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first report = %d", first.Code)
 	}
@@ -328,8 +355,8 @@ func TestUpholdStrikeFlowWatchlistsThenBans(t *testing.T) {
 		t.Fatalf("notice = %d: %s", notice.Code, notice.Body.String())
 	}
 
-	_, evidence2 := uploadEvidence(t, svc, reporter2)
-	second := chatAbuseReport(t, svc, reporter2, target, evidence2)
+	_, evidence2 := uploadEvidence(t, svc, reporter2, matchBetween(t, reporter2, target))
+	second := chatAbuseReport(t, svc, reporter2, target, evidence2, matchBetween(t, reporter2, target))
 	if second.Code != http.StatusCreated {
 		t.Fatalf("second report = %d: %s", second.Code, second.Body.String())
 	}
@@ -366,8 +393,8 @@ func TestConcurrentUpholdsSecondStrikeBans(t *testing.T) {
 
 	ids := make([]string, 0, 2)
 	for _, reporterID := range []string{reporter, reporter2} {
-		_, evidenceID := uploadEvidence(t, svc, reporterID)
-		response := chatAbuseReport(t, svc, reporterID, target, evidenceID)
+		_, evidenceID := uploadEvidence(t, svc, reporterID, matchBetween(t, reporterID, target))
+		response := chatAbuseReport(t, svc, reporterID, target, evidenceID, matchBetween(t, reporterID, target))
 		if response.Code != http.StatusCreated {
 			t.Fatalf("report = %d", response.Code)
 		}
@@ -418,8 +445,8 @@ func TestStrike2BlocklistSurvivesPurge(t *testing.T) {
 	reporter := testutil.InsertUser(t, "reporter@example.com")
 	target := testutil.InsertUser(t, "target@example.com")
 	insertProfile(t, target, "Target")
-	_, evidenceID := uploadEvidence(t, svc, reporter)
-	response := chatAbuseReport(t, svc, reporter, target, evidenceID)
+	_, evidenceID := uploadEvidence(t, svc, reporter, matchBetween(t, reporter, target))
+	response := chatAbuseReport(t, svc, reporter, target, evidenceID, matchBetween(t, reporter, target))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("report = %d", response.Code)
 	}
@@ -432,8 +459,8 @@ func TestStrike2BlocklistSurvivesPurge(t *testing.T) {
 		t.Fatal("strike1 failed")
 	}
 	reporter2 := testutil.InsertUser(t, "reporter2@example.com")
-	_, evidence2 := uploadEvidence(t, svc, reporter2)
-	second := chatAbuseReport(t, svc, reporter2, target, evidence2)
+	_, evidence2 := uploadEvidence(t, svc, reporter2, matchBetween(t, reporter2, target))
+	second := chatAbuseReport(t, svc, reporter2, target, evidence2, matchBetween(t, reporter2, target))
 	_ = second
 	var secondID string
 	if err := testutil.DB.QueryRow("SELECT id::text FROM reports WHERE target_id = $1 AND reporter_id = $2", target, reporter2).Scan(&secondID); err != nil {
@@ -460,5 +487,50 @@ func TestStrike2BlocklistSurvivesPurge(t *testing.T) {
 	}
 	if !inList {
 		t.Fatal("target HMAC missing from durable blocklist")
+	}
+}
+
+func TestChatAbuseEvidenceBoundToMatch(t *testing.T) {
+	svc := newTestSafety(t)
+	svc.Storage = &fakeEvidenceStorage{objects: map[string][]byte{}}
+	reporter := testutil.InsertUser(t, "reporter@example.com")
+	target := testutil.InsertUser(t, "target@example.com")
+	stranger := testutil.InsertUser(t, "stranger@example.com")
+	insertProfile(t, target, "Target")
+	matchRT := matchBetween(t, reporter, target)
+	matchRS := matchBetween(t, reporter, stranger)
+
+	// Evidence uploaded under the reporter-stranger match...
+	_, evidenceID := uploadEvidence(t, svc, reporter, matchRS)
+	// ...cannot substantiate a report against target under their own match.
+	if response := chatAbuseReport(t, svc, reporter, target, evidenceID, matchRT); response.Code != http.StatusBadRequest {
+		t.Fatalf("cross-match evidence report = %d, want 400: %s", response.Code, response.Body.String())
+	}
+	// ...nor a report naming the stranger-match but targeting reporter-target pair mismatch.
+	if response := chatAbuseReport(t, svc, reporter, target, evidenceID, matchRS); response.Code != http.StatusBadRequest {
+		t.Fatalf("evidence/target mismatch report = %d, want 400", response.Code)
+	}
+	// Uploading evidence for a match you are not party to is hidden (404).
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("match_id", matchRS); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("evidence", "screenshot.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(testutil.PhotoJPEG(t, 40, 30)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/safety/chat-evidence", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	svc.UploadEvidence(response, request, target)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("non-party upload = %d, want 404", response.Code)
 	}
 }
