@@ -181,7 +181,7 @@ func (s *Service) RequestLink(w http.ResponseWriter, r *http.Request) {
 	// Send asynchronously (#81): the synchronous provider call made the
 	// known-address path measurably slower than the dummy-write unknown
 	// path, an enumeration oracle. Both paths now return after DB work.
-	go func() {
+	go func() { //nolint:gosec // G118 intentional: detached send must outlive the request so known/unknown timing paths match (#81)
 		sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := s.SendMagicLink(sendCtx, email, link); err != nil {
