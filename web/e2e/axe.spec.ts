@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { tokens } from './auth';
 
 const signedInPages = [
+  { path: '/', heading: /Find a real game/ },
   { path: '/discover', heading: 'Players near you' },
   { path: '/matches', heading: 'Matches' },
   { path: '/profile', heading: 'You' },
@@ -12,10 +13,14 @@ const signedInPages = [
   { path: '/profile/play-times', heading: 'Play times' },
   { path: '/profile/photos', heading: 'Photos' },
   { path: '/account/export', heading: 'Download your data' },
-  { path: '/account/delete', heading: 'Delete account' }
+  { path: '/account/delete', heading: 'Delete account' },
+  { path: '/onboarding', heading: 'Build your player card' },
+  { path: '/chat-policy', heading: 'Chat privacy & safety' },
+  { path: '/appeal', heading: /No suspension|Your account is suspended/ }
 ] as const;
 
 const signedOutPages = [
+  { path: '/reviewer', heading: 'Reviewer console' },
   { path: '/register', heading: 'Confirm your age' },
   { path: `/register?token=${'A'.repeat(43)}`, heading: 'Confirm your age' },
   { path: '/check-inbox', heading: 'Check your inbox' }
@@ -83,6 +88,77 @@ test.describe('signed-in axe coverage', () => {
       await checkPageThemes(page, path, heading);
     });
   }
+
+  test('/dashboard has no serious accessibility violations in light or dark', async ({ page }) => {
+    await page.goto('/dashboard');
+    await expect(page.getByRole('heading', { level: 2, name: 'Matches over time' })).toBeVisible();
+    await useTheme(page, 'light');
+    await assertNoSeriousViolations(page, '/dashboard (light)');
+    await useTheme(page, 'dark');
+    await assertNoSeriousViolations(page, '/dashboard (dark)');
+  });
+
+  test('/discover/[id] has no serious accessibility violations in light or dark', async ({ page }) => {
+    const response = await page.request.get('/api/v1/discovery?radius=10');
+    expect(response.ok()).toBeTruthy();
+    const body = (await response.json()) as { cards: { player: { player_id: string } }[] };
+    expect(body.cards.length).toBeGreaterThan(0);
+    await checkPageThemes(page, `/discover/${body.cards[0].player.player_id}`, /.+/);
+  });
+
+  test('/matches/[id] and /matches/[id]/new have no serious violations', async ({ page }) => {
+    const matchID = '00000000-0000-4000-8000-000000000301';
+    await checkPageThemes(page, `/matches/${matchID}`, /.+/);
+    await page.goto(`/matches/${matchID}/new`);
+    await expect(
+      page.getByRole('heading', { level: 1, name: /You're both in|This match is closed/ })
+    ).toBeVisible();
+    await useTheme(page, 'light');
+    await assertNoSeriousViolations(page, '/matches/[id]/new (light)');
+    await useTheme(page, 'dark');
+    await assertNoSeriousViolations(page, '/matches/[id]/new (dark)');
+  });
+});
+
+test.describe('keyboard and focus', () => {
+  test.beforeEach(async ({ context }) => {
+    await useSession(context);
+  });
+
+  test('skip link is first tab stop and moves focus into main', async ({ page }) => {
+    await page.goto('/discover');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await page.keyboard.press('Tab');
+    const focused = page.getByRole('link', { name: 'Skip to content' });
+    await expect(focused).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const active = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el ? { tag: el.tagName, inMain: !!el.closest('#main') } : null;
+    });
+    expect(active?.inMain).toBe(true);
+  });
+
+  test('tabbing through settings reaches distinct interactive controls', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      const info = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el.tagName === 'BODY') return null;
+        const style = getComputedStyle(el);
+        return {
+          key: `${el.tagName}:${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 24) ?? ''}`,
+          hasVisibleFocus: style.outlineStyle !== 'none' || style.boxShadow !== 'none'
+        };
+      });
+      if (info) seen.add(info.key);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(5);
+  });
 });
 
 test.describe('signed-out axe coverage', () => {
