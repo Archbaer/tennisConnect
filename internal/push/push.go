@@ -27,6 +27,9 @@ type Service struct {
 	PublicKey  string
 	PrivateKey string
 	Subject    string // VAPID "sub" (mailto: or https URL); defaults to AppBaseURL
+	// AllowLoopback permits http loopback endpoints (local dev only).
+	// Wired from !CookieSecure: production (Secure) refuses them (#84 SSRF).
+	AllowLoopback bool
 	// SendFunc delivers one payload to one subscription and reports the
 	// HTTP status. Nil uses the webpush library with VAPID options.
 	SendFunc func(ctx context.Context, sub webpush.Subscription, payload []byte) (int, error)
@@ -151,14 +154,15 @@ var pushHostSuffixes = []string{
 	".microsoft.com", ".windows.com", ".push.services.mozilla.com",
 }
 
-// validEndpoint accepts https push-service URLs (or http loopback in dev).
+// validEndpoint accepts https push-service URLs (or http loopback in dev
+// when AllowLoopback is set).
 // The server POSTs to this URL, so arbitrary hosts are refused (SSRF guard).
-func validEndpoint(raw string) bool {
+func (s *Service) validEndpoint(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil {
 		return false
 	}
-	if u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1") {
+	if u.Scheme == "http" && s.AllowLoopback && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1") {
 		return true
 	}
 	if u.Scheme != "https" {
@@ -195,7 +199,7 @@ func (s *Service) Subscribe(w http.ResponseWriter, r *http.Request, userID strin
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-	if !validEndpoint(input.Endpoint) {
+	if !s.validEndpoint(input.Endpoint) {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid endpoint")
 		return
 	}

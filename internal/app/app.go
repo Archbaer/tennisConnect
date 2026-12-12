@@ -154,6 +154,7 @@ func Run() error {
 	pushSvc := &push.Service{
 		DB: db, AppBaseURL: cfg.AppBaseURL,
 		PublicKey: cfg.VAPIDPublicKey, PrivateKey: cfg.VAPIDPrivateKey, Subject: cfg.VAPIDSubject,
+		AllowLoopback: !cfg.CookieSecure,
 	}
 	discoverySvc := &discovery.Service{DB: db, Presigner: photoStore}
 	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Presigner: photoStore,
@@ -204,7 +205,8 @@ func Run() error {
 	mux.Handle("GET /api/v1/photo-file", http.HandlerFunc(photoStore.ServeSigned))
 	mux.Handle("GET /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.GetPreferences))
 	mux.Handle("PUT /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.PutPreferences))
-	mux.Handle("GET /api/v1/account/email-unsubscribe", http.HandlerFunc(digestSvc.Unsubscribe))
+	mux.Handle("GET /api/v1/account/email-unsubscribe", http.HandlerFunc(digestSvc.ConfirmUnsubscribe))
+	mux.Handle("POST /api/v1/account/email-unsubscribe", http.HandlerFunc(digestSvc.Unsubscribe))
 	mux.Handle("POST /api/v1/matches/{id}/sessions", authSvc.RequireUser(sessionsSvc.Propose))
 	mux.Handle("GET /api/v1/matches/{id}/sessions", authSvc.RequireUser(sessionsSvc.ListForMatch))
 	mux.Handle("POST /api/v1/sessions/{id}/accept", authSvc.RequireUser(sessionsSvc.Accept))

@@ -146,3 +146,20 @@ func TestPublicKeyAndUnconfigured(t *testing.T) {
 		t.Fatalf("unconfigured subscribe = %d", rec.Code)
 	}
 }
+
+func TestLoopbackEndpointGated(t *testing.T) {
+	testutil.ResetTables(t)
+	svc := newSvc() // AllowLoopback defaults false (production posture)
+	userID := insertUser(t)
+	rec := httptest.NewRecorder()
+	svc.Subscribe(rec, subscribeReq("http://127.0.0.1:9999/push"), userID)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("loopback in prod posture = %d, want 400", rec.Code)
+	}
+	svc.AllowLoopback = true
+	rec = httptest.NewRecorder()
+	svc.Subscribe(rec, subscribeReq("http://127.0.0.1:9999/push"), userID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("loopback in dev = %d, want 204", rec.Code)
+	}
+}

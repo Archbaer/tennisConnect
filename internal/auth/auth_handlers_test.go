@@ -48,13 +48,30 @@ func linkRequest(auth *Service, body string) *httptest.ResponseRecorder {
 	return linkRequestFromIP(auth, body, "192.0.2.10")
 }
 
-func linkRequestFromIP(auth *Service, body, ip string) *httptest.ResponseRecorder {
+func linkRequestFromIP(auth *Service, body, ip string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/link", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = ip + ":1234"
+	for _, c := range cookies {
+		if c != nil {
+			request.AddCookie(c)
+		}
+	}
 	response := httptest.NewRecorder()
 	auth.RequestLink(response, request)
 	return response
+}
+
+func linkCookieFrom(t *testing.T, response *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	cookie := responseCookie(t, response, linkCookieName)
+	if cookie == nil {
+		cookie = responseCookie(t, response, "__Host-"+linkCookieName)
+	}
+	if cookie == nil {
+		t.Fatal("no link-binding cookie in response")
+	}
+	return cookie
 }
 
 func tokenFromLink(t *testing.T, link string) string {
@@ -97,8 +114,9 @@ func TestRequestLinkStoresOnlyHashesAndEncryptedEmail(t *testing.T) {
 
 func TestRequestLinkInvalidatesPreviousToken(t *testing.T) {
 	auth, emails := newTestAuth(t)
-	linkRequest(auth, `{"email":"player@example.com"}`)
-	linkRequest(auth, `{"email":"player@example.com"}`)
+	first := linkRequest(auth, `{"email":"player@example.com"}`)
+	// Same browser (presents the binding cookie) may replace its own link.
+	linkRequestFromIP(auth, `{"email":"player@example.com"}`, "192.0.2.10", linkCookieFrom(t, first))
 	if len(*emails) != 2 {
 		t.Fatalf("email count = %d, want 2", len(*emails))
 	}
@@ -122,6 +140,34 @@ func TestRequestLinkInvalidatesPreviousToken(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatal("previous token remains valid")
+	}
+}
+
+// #80: a request from another browser/IP must not invalidate the
+// victim's pending link nor burn their per-email budget.
+func TestRequestLinkFromOtherBrowserDoesNotInvalidate(t *testing.T) {
+	auth, emails := newTestAuth(t)
+	first := linkRequest(auth, `{"email":"player@example.com"}`)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d", first.Code)
+	}
+	firstHash := sha256.Sum256([]byte(tokenFromLink(t, (*emails)[0].link)))
+
+	for i := 0; i < 6; i++ {
+		response := linkRequestFromIP(auth, `{"email":"player@example.com"}`, "198.51.100.77")
+		if response.Code != http.StatusOK {
+			t.Fatalf("attacker request %d status = %d, want indistinguishable 200", i+1, response.Code)
+		}
+	}
+	if len(*emails) != 1 {
+		t.Fatalf("emails sent = %d, want 1 (no replacement sends)", len(*emails))
+	}
+	var count int
+	if err := testutil.DB.QueryRow("SELECT count(*) FROM login_tokens WHERE token_hash = $1", firstHash[:]).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatal("victim token was invalidated by other-browser requests")
 	}
 }
 
@@ -151,12 +197,15 @@ func TestRequestLinkRejectsMalformedJSON(t *testing.T) {
 
 func TestRequestLinkLimitsEachEmail(t *testing.T) {
 	auth, emails := newTestAuth(t)
+	var cookie *http.Cookie
 	for i := 0; i < 5; i++ {
-		if response := linkRequest(auth, `{"email":"player@example.com"}`); response.Code != http.StatusOK {
+		response := linkRequestFromIP(auth, `{"email":"player@example.com"}`, "192.0.2.10", cookie)
+		if response.Code != http.StatusOK {
 			t.Fatalf("request %d status = %d", i+1, response.Code)
 		}
+		cookie = linkCookieFrom(t, response)
 	}
-	response := linkRequest(auth, `{"email":"player@example.com"}`)
+	response := linkRequestFromIP(auth, `{"email":"player@example.com"}`, "192.0.2.10", cookie)
 	if response.Code != http.StatusTooManyRequests {
 		t.Fatalf("sixth request status = %d, want 429", response.Code)
 	}

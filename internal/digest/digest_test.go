@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -80,21 +81,44 @@ func TestUnsubscribeTokenFlow(t *testing.T) {
 	if _, err := testutil.DB.Exec(`INSERT INTO email_preferences (user_id, digest_enabled) VALUES ($1, true)`, userID); err != nil {
 		t.Fatal(err)
 	}
-	link := "/api/v1/account/email-unsubscribe?u=" + userID + "&token=" + svc.unsubscribeToken(userID)
+	token := svc.unsubscribeToken(userID)
+	// GET confirmation page must NOT mutate state (#85).
+	link := "/api/v1/account/email-unsubscribe?u=" + userID + "&token=" + token
 	rec := httptest.NewRecorder()
-	svc.Unsubscribe(rec, httptest.NewRequest(http.MethodGet, link, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("unsubscribe = %d", rec.Code)
+	svc.ConfirmUnsubscribe(rec, httptest.NewRequest(http.MethodGet, link, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `method="post"`) {
+		t.Fatalf("confirm page = %d %q", rec.Code, rec.Body.String())
 	}
 	enabled, err := svc.enabled(context.Background(), userID)
-	if err != nil || enabled {
-		t.Fatalf("enabled after unsubscribe = %v err=%v", enabled, err)
+	if err != nil || !enabled {
+		t.Fatalf("GET mutated preference: enabled=%v err=%v", enabled, err)
 	}
-	// Tampered token rejected.
+	// POST with the form performs the unsubscribe.
+	form := url.Values{"u": {userID}, "token": {token}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/account/email-unsubscribe", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
-	svc.Unsubscribe(rec, httptest.NewRequest(http.MethodGet, link+"x", nil))
+	svc.Unsubscribe(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unsubscribe POST = %d", rec.Code)
+	}
+	enabled, err = svc.enabled(context.Background(), userID)
+	if err != nil || enabled {
+		t.Fatalf("enabled after POST = %v err=%v", enabled, err)
+	}
+	// Tampered token rejected on both steps.
+	rec = httptest.NewRecorder()
+	svc.ConfirmUnsubscribe(rec, httptest.NewRequest(http.MethodGet, link+"x", nil))
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("tampered = %d, want 403", rec.Code)
+		t.Fatalf("tampered GET = %d, want 403", rec.Code)
+	}
+	badForm := url.Values{"u": {userID}, "token": {token + "x"}}
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/account/email-unsubscribe", strings.NewReader(badForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	svc.Unsubscribe(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("tampered POST = %d, want 403", rec.Code)
 	}
 }
 
