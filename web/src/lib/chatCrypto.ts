@@ -647,6 +647,19 @@ export async function saveSession(unlocked: UnlockedIdentity, state: RatchetStat
   await idbPut(STORE_SESSIONS, state.matchId, await encryptJson(unlocked, state));
 }
 
+// deleteSession removes a persisted ratchet session (used to discard a
+// freshly established session whose first open failed, so the next poll
+// re-establishes cleanly instead of retrying a poisoned state).
+export async function deleteSession(matchId: string): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_SESSIONS, 'readwrite');
+    tx.objectStore(STORE_SESSIONS).delete(matchId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 // establishInitiator runs X3DH against a fetched partner bundle and
 // returns the ready-to-send session + first header fields.
 export async function establishInitiator(args: {

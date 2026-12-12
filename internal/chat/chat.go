@@ -819,6 +819,10 @@ type bundleResponse struct {
 		PublicKey string `json:"public_key"`
 	} `json:"one_time_prekey,omitempty"`
 	Reduced bool `json:"reduced"`
+	// OwnNextSeq is the caller's next envelope seq for this match (derived
+	// from envelopes + franking receipts), so a recovered device does not
+	// restart seq at 0 and collide with already-acked messages (#94).
+	OwnNextSeq int64 `json:"own_next_seq"`
 }
 
 // PutBundle stores/replaces the caller's signed prekey and tops up
@@ -954,11 +958,20 @@ func (s *Service) GetBundle(w http.ResponseWriter, r *http.Request, userID strin
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	var ownNextSeq int64
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COALESCE(max(seq), -1) + 1 FROM (
+			SELECT seq FROM chat_envelopes
+			WHERE sender_id = $1 AND match_id = (SELECT id FROM matches WHERE (user_low = $2 AND user_high = $1) OR (user_low = $1 AND user_high = $2))
+			UNION ALL
+			SELECT seq FROM chat_franking
+			WHERE sender_id = $1 AND match_id = (SELECT id FROM matches WHERE (user_low = $2 AND user_high = $1) OR (user_low = $1 AND user_high = $2))
+		) seen`, userID, targetID).Scan(&ownNextSeq)
 	if err := tx.Commit(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	response := bundleResponse{UserID: targetID, EncryptionPublicKey: encPub, Reduced: true}
+	response := bundleResponse{UserID: targetID, EncryptionPublicKey: encPub, Reduced: true, OwnNextSeq: ownNextSeq}
 	if spkPub.Valid {
 		response.SignedPrekeyPublicKey = spkPub.String
 		response.SignedPrekeySignature = spkSig.String

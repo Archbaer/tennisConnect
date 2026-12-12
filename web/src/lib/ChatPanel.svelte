@@ -5,6 +5,8 @@ import Icon from '#lib/Icon.svelte';
     b64decode,
     b64encode,
     clearLocalIdentity,
+    deleteSession,
+    fingerprintOf,
     createIdentity,
     ensureBundle,
     establishInitiator,
@@ -58,6 +60,8 @@ import Icon from '#lib/Icon.svelte';
   let unlocked: UnlockedIdentity | null = null;
   let partnerIdentity: ChatIdentity | null = null;
   let identityChanged = false;
+  let partnerKeyMismatch = false;
+  let partnerComputedFingerprint = '';
   let mySeq = 0;
   const seenSeqs = new Set<number>();
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -120,22 +124,35 @@ import Icon from '#lib/Icon.svelte';
 
   function acknowledgePartnerIdentity() {
     if (!partnerIdentity) return;
-    localStorage.setItem(`chat-fp-${match.match_id}`, partnerIdentity.fingerprint);
-    localStorage.setItem(`chat-fp-ack-${match.match_id}`, partnerIdentity.fingerprint);
+    // Acknowledgement trusts the locally computed fingerprint (#91):
+    // the server-supplied string is never the source of truth.
+    const trusted = partnerComputedFingerprint || partnerIdentity.fingerprint;
+    localStorage.setItem(`chat-fp-${match.match_id}`, trusted);
+    localStorage.setItem(`chat-fp-ack-${match.match_id}`, trusted);
     identityChanged = false;
+    partnerKeyMismatch = false;
   }
 
   async function loadPartner() {
     try {
       partnerIdentity = await apiJSON<ChatIdentity>(`/api/v1/chat/identity/${match.player_id}`);
+      // Recompute the fingerprint from the key material itself (#91):
+      // the server-supplied fingerprint string is never trusted — a
+      // substituted key with a matching server string must mismatch.
+      partnerComputedFingerprint = await fingerprintOf(
+        b64decode(partnerIdentity.encryption_public_key),
+        b64decode(partnerIdentity.signing_public_key)
+      );
+      partnerKeyMismatch =
+        !!partnerIdentity.fingerprint && partnerIdentity.fingerprint !== partnerComputedFingerprint;
       const stored = localStorage.getItem(`chat-fp-ack-${match.match_id}`);
       const baseline = localStorage.getItem(`chat-fp-${match.match_id}`);
-      if (baseline && partnerIdentity.fingerprint !== baseline) {
+      if (baseline && partnerComputedFingerprint !== baseline) {
         // Changed since first seen and not yet acknowledged: warn on every
         // visit until the user explicitly acknowledges below (#67).
-        identityChanged = stored !== partnerIdentity.fingerprint;
+        identityChanged = stored !== partnerComputedFingerprint;
       } else if (!baseline) {
-        localStorage.setItem(`chat-fp-${match.match_id}`, partnerIdentity.fingerprint);
+        localStorage.setItem(`chat-fp-${match.match_id}`, partnerComputedFingerprint);
       }
     } catch {
       partnerIdentity = null;
@@ -359,7 +376,7 @@ import Icon from '#lib/Icon.svelte';
   async function pollRemoteInner() {
     const currentUnlocked = unlocked;
     const currentPartner = partnerIdentity;
-    if (!currentUnlocked || !currentPartner) return;
+    if (!currentUnlocked || !currentPartner || partnerKeyMismatch) return;
     try {
       const page = await apiJSON<{ messages: ChatEnvelope[] }>(
         `/api/v1/chat/messages?match_id=${encodeURIComponent(match.match_id)}`
@@ -369,8 +386,10 @@ import Icon from '#lib/Icon.svelte';
       for (const envelope of remoteEnvelopes) {
         if (envelope.sender_id === me) {
           ackable.push(envelope.id);
+          mySeq = Math.max(mySeq, envelope.seq + 1);
           continue;
         }
+        const hadSession = session !== null;
         try {
           let text: string;
           if (envelope.header_dh_pub) {
@@ -408,10 +427,20 @@ import Icon from '#lib/Icon.svelte';
             clientTs: envelope.client_ts
           };
           await storeLocalMessage(currentUnlocked, local);
-          if (!messages.some((item) => item.seq === envelope.seq && item.senderId === envelope.sender_id)) {
-            messages = [...messages, local].sort((a, b) => a.seq - b.seq);
-          }
+          // Replace any placeholder entry for this envelope (a prior
+          // failed decrypt may have left one) instead of appending only.
+          messages = [
+            ...messages.filter((item) => !(item.seq === envelope.seq && item.senderId === envelope.sender_id)),
+            local
+          ].sort((a, b) => a.seq - b.seq);
         } catch {
+          // Session freshly established for this envelope but decrypt
+          // failed: discard it (memory + storage) so the next poll
+          // re-establishes cleanly instead of retrying poisoned state.
+          if (!hadSession && session) {
+            session = null;
+            await deleteSession(match.match_id).catch(() => undefined);
+          }
           // Undecryptable envelope: do NOT ack it (message must survive for
           // retry after a fix/re-key, #51). Show a placeholder only.
           undecryptableCount += 1;
@@ -446,6 +475,10 @@ import Icon from '#lib/Icon.svelte';
       error = 'Unlock chat first.';
       return;
     }
+    if (partnerKeyMismatch) {
+      error = 'Partner key verification failed: the server fingerprint does not match their key. Message not sent.';
+      return;
+    }
     const text = draft.trim();
     if (!text) return;
     if (text.length > 2000) {
@@ -454,10 +487,11 @@ import Icon from '#lib/Icon.svelte';
     }
     busy = true;
     try {
-      const seq = mySeq++;
+      let seq = mySeq++;
       let st = session ?? (await ensureSession());
       if (!st) {
         // Initiator path: fetch partner bundle and establish.
+        let bundleHasSpk = false;
         try {
           const bundle = await apiJSON<{
             encryption_public_key: string;
@@ -465,7 +499,14 @@ import Icon from '#lib/Icon.svelte';
             signed_prekey_signature?: string;
             one_time_prekey?: { id: number; public_key: string } | null;
             reduced: boolean;
+            own_next_seq?: number;
           }>(`/api/v1/chat/bundle/${match.player_id}`);
+          // Recovered devices must not restart seq at 0 (#94).
+          if (bundle.own_next_seq && bundle.own_next_seq > seq) {
+            seq = bundle.own_next_seq;
+            mySeq = seq + 1;
+          }
+          bundleHasSpk = !!(bundle.signed_prekey_public_key && bundle.signed_prekey_signature);
           if (bundle.signed_prekey_public_key && bundle.signed_prekey_signature) {
             const est = await establishInitiator({
               unlocked,
@@ -492,6 +533,12 @@ import Icon from '#lib/Icon.svelte';
           }
         } catch {
           st = null;
+        }
+        if (bundleHasSpk && !st) {
+          // Signed-prekey verification failed (#90): hard-fail instead of
+          // silently downgrading to legacy sealing (no forward secrecy).
+          error = 'Partner chat keys failed verification — message not sent.';
+          return;
         }
       }
       if (st) {
@@ -648,7 +695,7 @@ import Icon from '#lib/Icon.svelte';
     {:else}
       {#if partnerIdentity}
         <p class="muted mb-0">
-          Safety number <code>{partnerIdentity.fingerprint.slice(0, 8)}…{partnerIdentity.fingerprint.slice(-8)}</code>
+          Safety number <code>{(partnerComputedFingerprint || partnerIdentity.fingerprint).slice(0, 8)}…{(partnerComputedFingerprint || partnerIdentity.fingerprint).slice(-8)}</code>
           · messages are end-to-end encrypted with forward secrecy
           {#if identityChanged}
             · <strong>identity changed — verify before trusting old threads</strong>

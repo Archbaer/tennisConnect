@@ -225,3 +225,28 @@ describe('skip bounds (#66)', () => {
     ).rejects.toThrow(/too large/);
   });
 });
+
+describe('hunt regressions (#92 pre-auth state, #93 opkId retention)', () => {
+  it('forged header decrypt failure does not corrupt receiver state', async () => {
+    const { init, resp } = await established();
+    const aState = init.state;
+    const bState = resp.state;
+    const m1 = await ratchetSeal(aState, new TextEncoder().encode('first'));
+    // Forged ciphertext under the genuine header must fail AND leave
+    // bState untouched (skipped keys preserved, chain not advanced).
+    const forged = new TextEncoder().encode('forged-ciphertext-bytes!!');
+    await expect(ratchetOpen(bState, m1.header, forged, m1.nonce)).rejects.toThrow();
+    // The genuine message still decrypts afterwards.
+    const opened = await ratchetOpen(bState, m1.header, m1.ciphertext, m1.nonce);
+    expect(new TextDecoder().decode(opened)).toBe('first');
+  });
+
+  it('seal retains opkId across seals for failed-POST retry', async () => {
+    const { init } = await established();
+    const aState = init.state;
+    const h1 = (await ratchetSeal(aState, new TextEncoder().encode('one'))).header;
+    const h2 = (await ratchetSeal(aState, new TextEncoder().encode('two'))).header;
+    expect(h1.opkId).toBeDefined();
+    expect(h2.opkId).toBe(h1.opkId);
+  });
+});
