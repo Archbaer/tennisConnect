@@ -76,8 +76,9 @@ or reviewer evidence URLs after their five-minute lifetime.
 - Reaction outcomes and match creation are server-authoritative under the
   existing pair lock and unique match constraint. Repeated reactions return 409.
 - A client shows a reaction scene only after successful persistence for
-  `matched`, Discover `missed_like`, or Likes-you `passed`; failures and stale
-  409/410 responses render no success scene and reload queue state.
+  `matched`, Discover `missed_like`, or Likes-you `passed`; failures render no
+  success scene and refresh the pending-like count. Stale 404/409/410
+  responses reload queue state instead of pretending success.
 - Preset avatar and racquet catalogue rows point only to versioned static
   assets served from the same origin; no user-controlled asset URL is accepted.
 
