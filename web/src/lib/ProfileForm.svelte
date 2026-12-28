@@ -4,6 +4,9 @@
   import { apiJSON, weekdayLabel, type Availability, type Profile } from '#lib/api';
   import { online } from '#lib/offline';
   import { showToast } from '#lib/toasts';
+  import AvatarPicker from '#lib/AvatarPicker.svelte';
+  import RacquetPicker from '#lib/RacquetPicker.svelte';
+  import { loadIdentityCatalogues, validSelections, type AvatarOption, type RacquetOption, type RacquetSelection } from '#lib/identity';
 
   export let initial: Profile | null = null;
   export let submitLabel = 'Save profile';
@@ -36,8 +39,25 @@
   };
   let error = '';
   let saving = false;
+  let avatars: AvatarOption[] = [];
+  let racquetOptions: RacquetOption[] = [];
+  let racquetSelections: RacquetSelection[] = (initial?.racquets ?? []).map((racquet) => ({
+    racquet_id: racquet.id,
+    preferred: racquet.preferred
+  }));
   let snapshot = JSON.stringify(form);
   let dirty = false;
+
+  async function loadIdentity() {
+    try {
+      const catalogues = await loadIdentityCatalogues();
+      avatars = catalogues.avatars;
+      racquetOptions = catalogues.racquets;
+      if (!form.avatar_id && avatars.length) form.avatar_id = avatars[0].id;
+    } catch {
+      error = 'Identity choices could not be loaded. Try again.';
+    }
+  }
 
   $: dirty = JSON.stringify(form) !== snapshot;
 
@@ -47,6 +67,7 @@
   });
 
   onMount(() => {
+    void loadIdentity();
     const warn = (event: BeforeUnloadEvent) => {
       if (!dirty) return;
       event.preventDefault();
@@ -74,10 +95,7 @@
         body: JSON.stringify({
           ...form,
           avatar_id: form.avatar_id || initial?.avatar_id || 'portrait-01',
-          racquets: (initial?.racquets ?? []).map((racquet) => ({
-            racquet_id: racquet.id,
-            preferred: racquet.preferred
-          })),
+          racquets: validSelections(racquetSelections) ? racquetSelections : [],
           ranking: form.ranking || null,
           competitiveness: form.competitiveness || null,
           format: form.format || null,
@@ -109,6 +127,9 @@
   {#if error}
     <p class="alert-box" role="alert">{error}</p>
   {/if}
+
+  <AvatarPicker {avatars} bind:selected={form.avatar_id} />
+  <RacquetPicker racquets={racquetOptions} bind:selected={racquetSelections} />
 
   <div class="grid two">
     <label>

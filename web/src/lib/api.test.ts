@@ -29,7 +29,6 @@ describe('report categories', () => {
   it('matches the backend enum', () => {
     expect(reportCategories.map(([value]) => value)).toEqual([
       'fake_profile',
-      'inappropriate_photos',
       'harassment',
       'contact_details',
       'underage',

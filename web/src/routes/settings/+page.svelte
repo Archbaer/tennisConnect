@@ -99,10 +99,6 @@ import Icon from '#lib/Icon.svelte';
         <span>Edit play times</span>
         <Icon name="chevron-right" class="settings-chevron" />
       </a>
-      <a class="settings-row" href="/profile/photos">
-        <span>Manage photos</span>
-        <Icon name="chevron-right" class="settings-chevron" />
-      </a>
       <button class="settings-row" type="button" onclick={() => areaSheet.open()}>
         <span>Area and discovery radius</span>
         <Icon name="chevron-right" class="settings-chevron" />

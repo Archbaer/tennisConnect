@@ -2,13 +2,11 @@
 import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { apiJSON, type Photo, type Profile } from '#lib/api';
+  import { apiJSON, type Profile } from '#lib/api';
   import AreaEditor from '#lib/AreaEditor.svelte';
   import ProfileForm from '#lib/ProfileForm.svelte';
-  import PhotoManager from '#lib/PhotoManager.svelte';
 
   let profile: Profile | null = null;
-  let photos: Photo[] = [];
   let areaLabel = '';
   let step = 1;
   let ready = false;
@@ -23,27 +21,13 @@ import Icon from '#lib/Icon.svelte';
     }
     loading = false;
     try {
-      photos = (await apiJSON<{ photos: Photo[] }>('/api/v1/photos')).photos;
-    } catch {
-      photos = [];
-    }
-    try {
       const location = await apiJSON<{ area_label: string }>('/api/v1/location');
       areaLabel = location.area_label;
     } catch {
       areaLabel = '';
     }
-    ready = Boolean(profile && photos.some((photo) => photo.status === 'approved') && areaLabel);
+    ready = Boolean(profile && areaLabel);
   });
-
-  async function refreshPhotos() {
-    try {
-      photos = (await apiJSON<{ photos: Photo[] }>('/api/v1/photos')).photos;
-      ready = Boolean(profile && photos.some((photo) => photo.status === 'approved') && areaLabel);
-    } catch {
-      photos = [];
-    }
-  }
 
   async function finish() {
     await goto('/discover');
@@ -86,13 +70,13 @@ import Icon from '#lib/Icon.svelte';
             } catch {
               // Keep the previous value; the saved form already succeeded.
             }
+            ready = Boolean(profile && areaLabel);
             step = 2;
           }}
         />
       {/if}
     </div>
   {:else if step === 2}
-    <PhotoManager {photos} onChange={refreshPhotos} />
     <div class="sheet-card stack">
       <h2><Icon name="geo-alt" class="me-2" />Where you play</h2>
       <AreaEditor
@@ -114,20 +98,18 @@ import Icon from '#lib/Icon.svelte';
     <div class="sheet-card stack">
       <h2><Icon name="flag" class="me-2" />Ready check</h2>
       <ul class="checklist">
-        <li><span>Profile</span><strong>{profile ? 'Saved' : 'Missing'}</strong></li>
-        <li><span>Approved photo</span><strong>{photos.filter((photo) => photo.status === 'approved').length} approved</strong></li>
-        <li><span>Photos waiting</span><strong>{photos.filter((photo) => photo.status === 'pending').length} not confirmed</strong></li>
+        <li><span>Profile and portrait</span><strong>{profile ? 'Saved' : 'Missing'}</strong></li>
         <li><span>Area</span><strong>{areaLabel || 'Not set'}</strong></li>
       </ul>
       <p class="notice">
-        Discover needs a profile, an area and one approved photo. Pending photos are visible to nobody.
+        Discover needs your player card and an area. Preset portraits are always ready and no upload is required.
       </p>
       {#if ready}
         <button class="btn btn-primary" onclick={finish}>Go to Discover</button>
       {:else}
         <div class="d-flex flex-wrap gap-2">
           <button class="btn btn-outline-secondary" onclick={() => (step = 1)}>Review profile</button>
-          <button class="btn btn-outline-secondary" onclick={() => (step = 2)}>Review photos and area</button>
+          <button class="btn btn-outline-secondary" onclick={() => (step = 2)}>Review area</button>
         </div>
       {/if}
     </div>

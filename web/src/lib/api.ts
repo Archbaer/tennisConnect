@@ -85,12 +85,6 @@ export type Profile = {
   age?: number;
 };
 
-export type Photo = {
-  photo_id: string;
-  display_order: number;
-  status: 'pending' | 'approved' | 'rejected';
-};
-
 export type DiscoveryCard = {
   player: {
     player_id: string;
@@ -182,8 +176,7 @@ export type Report = {
 };
 
 export const reportCategories = [
-  ['fake_profile', 'Fake profile or photos'],
-  ['inappropriate_photos', 'Inappropriate photos'],
+  ['fake_profile', 'Fake profile'],
   ['harassment', 'Harassment or abuse'],
   ['contact_details', 'Contact details in the profile'],
   ['underage', 'Looks like someone under 18'],
