@@ -3,6 +3,7 @@ package account
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -142,6 +143,11 @@ func TestExportIsOwnerScopedAndOmitsPrivateData(t *testing.T) {
 		VALUES ($1, 2, '18:00', '20:00')`, userID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := testutil.DB.Exec(`
+		INSERT INTO profile_racquets (profile_id, racquet_id, preferred, display_order)
+		VALUES ($1, 'wilson-blade-98', true, 1)`, userID); err != nil {
+		t.Fatal(err)
+	}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/account/export", nil)
 	response := httptest.NewRecorder()
 	svc.Export(response, request, userID)
@@ -149,10 +155,25 @@ func TestExportIsOwnerScopedAndOmitsPrivateData(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
 	body := response.Body.String()
-	for _, expected := range []string{"Exporter", "availability", "photos", "reports_made"} {
+	var document map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Exporter", "availability", "avatar", "racquets", "reports_made"} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("export missing %q: %s", expected, body)
 		}
+	}
+	if _, exists := document["photos"]; exists {
+		t.Fatalf("export retained legacy photos key: %s", body)
+	}
+	avatar := document["avatar"].(map[string]any)
+	if avatar["id"] != "portrait-01" || avatar["url"] != "/avatars/portrait-01.svg" {
+		t.Fatalf("export avatar = %#v", avatar)
+	}
+	racquets := document["racquets"].([]any)
+	if len(racquets) != 1 || racquets[0].(map[string]any)["id"] != "wilson-blade-98" || racquets[0].(map[string]any)["preferred"] != true {
+		t.Fatalf("export racquets = %#v", racquets)
 	}
 	for _, forbidden := range []string{"email", "birth_date", "object_key", "latitude", "longitude", "s3"} {
 		if strings.Contains(body, forbidden) {

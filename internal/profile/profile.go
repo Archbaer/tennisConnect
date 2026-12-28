@@ -21,7 +21,42 @@ type availabilityInput struct {
 	End     string `json:"end"`
 }
 
+type racquetSelection struct {
+	RacquetID string `json:"racquet_id"`
+	Preferred bool   `json:"preferred"`
+}
+
+type racquetSummary struct {
+	ID        string `json:"id"`
+	Brand     string `json:"brand"`
+	Model     string `json:"model"`
+	IconURL   string `json:"icon_url"`
+	Preferred bool   `json:"preferred"`
+}
+
+type profileResponse struct {
+	profileInput
+	AvatarURL   string           `json:"avatar_url"`
+	AvatarLabel string           `json:"avatar_label"`
+	Racquets    []racquetSummary `json:"racquets"`
+}
+
+type AvatarOption struct {
+	ID    string `json:"id"`
+	URL   string `json:"url"`
+	Label string `json:"label"`
+}
+
+type RacquetOption struct {
+	ID      string `json:"id"`
+	Brand   string `json:"brand"`
+	Model   string `json:"model"`
+	IconURL string `json:"icon_url"`
+}
+
 type profileInput struct {
+	AvatarID         string              `json:"avatar_id"`
+	Racquets         []racquetSelection  `json:"racquets"`
 	DisplayName      string              `json:"display_name"`
 	Gender           string              `json:"gender"`
 	SkillLevel       string              `json:"skill_level"`
@@ -45,7 +80,51 @@ type profileInput struct {
 	Age int `json:"age,omitempty"`
 }
 
+func validCatalogueID(value string) bool {
+	if len(value) < 1 || len(value) > 80 || value[0] == '-' || value[len(value)-1] == '-' {
+		return false
+	}
+	previousHyphen := false
+	for _, character := range value {
+		if character == '-' {
+			if previousHyphen {
+				return false
+			}
+			previousHyphen = true
+			continue
+		}
+		previousHyphen = false
+		if (character < 'a' || character > 'z') && (character < '0' || character > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 func validateProfile(input profileInput) (profileInput, error) {
+	if !validCatalogueID(input.AvatarID) {
+		return input, errors.New("invalid avatar")
+	}
+	if len(input.Racquets) > 3 {
+		return input, errors.New("too many racquets")
+	}
+	seenRacquets := make(map[string]struct{}, len(input.Racquets))
+	preferred := 0
+	for _, selection := range input.Racquets {
+		if !validCatalogueID(selection.RacquetID) {
+			return input, errors.New("invalid racquet")
+		}
+		if _, duplicate := seenRacquets[selection.RacquetID]; duplicate {
+			return input, errors.New("duplicate racquet")
+		}
+		seenRacquets[selection.RacquetID] = struct{}{}
+		if selection.Preferred {
+			preferred++
+		}
+	}
+	if preferred > 1 {
+		return input, errors.New("multiple preferred racquets")
+	}
 	rawDisplayName := input.DisplayName
 	if !validDisplayName(rawDisplayName) {
 		return input, errors.New("invalid display name")
@@ -263,13 +342,41 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 	input.Age = ageFromBirthDate(birthDate, time.Now().UTC())
+	var avatarURL, avatarLabel string
+	err = tx.QueryRowContext(ctx, "SELECT asset_path, label FROM avatars WHERE id = $1", input.AvatarID).Scan(&avatarURL, &avatarLabel)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid avatar")
+		return
+	}
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	racquetSummaries := make([]racquetSummary, 0, len(input.Racquets))
+	for _, selection := range input.Racquets {
+		var summary racquetSummary
+		summary.Preferred = selection.Preferred
+		err = tx.QueryRowContext(ctx, `
+			SELECT id, brand, model, icon_path FROM racquets WHERE id = $1`, selection.RacquetID).
+			Scan(&summary.ID, &summary.Brand, &summary.Model, &summary.IconURL)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpapi.WriteError(w, http.StatusBadRequest, "invalid racquet")
+			return
+		}
+		if err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+		racquetSummaries = append(racquetSummaries, summary)
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO profiles (
-			user_id, display_name, gender, skill_level, ranking, bio,
+			user_id, avatar_id, display_name, gender, skill_level, ranking, bio,
 			gender_preference, min_age, max_age, skill_tolerance, instagram_handle,
 			competitiveness, format, chat_enabled
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (user_id) DO UPDATE SET
+			avatar_id = EXCLUDED.avatar_id,
 			display_name = EXCLUDED.display_name,
 			gender = EXCLUDED.gender,
 			skill_level = EXCLUDED.skill_level,
@@ -283,7 +390,7 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 			competitiveness = EXCLUDED.competitiveness,
 			format = EXCLUDED.format,
 			chat_enabled = EXCLUDED.chat_enabled,
-			updated_at = now()`, userID, input.DisplayName, input.Gender, input.SkillLevel, input.Ranking, input.Bio,
+			updated_at = now()`, userID, input.AvatarID, input.DisplayName, input.Gender, input.SkillLevel, input.Ranking, input.Bio,
 		input.GenderPreference, input.MinAge, input.MaxAge, input.SkillTolerance, input.InstagramHandle,
 		input.Competitiveness, input.Format, input.ChatEnabled)
 	if err != nil {
@@ -306,11 +413,28 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM profile_racquets WHERE profile_id = $1", userID); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	for index, selection := range input.Racquets {
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO profile_racquets (profile_id, racquet_id, preferred, display_order)
+			VALUES ($1, $2, $3, $4)`, userID, selection.RacquetID, selection.Preferred, index+1); err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, input)
+	httpapi.WriteJSON(w, http.StatusOK, profileResponse{
+		profileInput: input,
+		AvatarURL:    avatarURL,
+		AvatarLabel:  avatarLabel,
+		Racquets:     racquetSummaries,
+	})
 }
 
 func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
@@ -327,11 +451,15 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 	var ranking sql.NullString
 	var instagram sql.NullString
 	var competitiveness, format sql.NullString
+	var avatarURL, avatarLabel string
 	err = tx.QueryRowContext(ctx, `
-		SELECT display_name, gender, skill_level, ranking, bio,
-			gender_preference, min_age, max_age, skill_tolerance, instagram_handle,
-			competitiveness, format, chat_enabled
-		FROM profiles WHERE user_id = $1`, userID).Scan(
+		SELECT p.avatar_id, a.asset_path, a.label,
+			p.display_name, p.gender, p.skill_level, p.ranking, p.bio,
+			p.gender_preference, p.min_age, p.max_age, p.skill_tolerance, p.instagram_handle,
+			p.competitiveness, p.format, p.chat_enabled
+		FROM profiles p JOIN avatars a ON a.id = p.avatar_id
+		WHERE p.user_id = $1`, userID).Scan(
+		&input.AvatarID, &avatarURL, &avatarLabel,
 		&input.DisplayName, &input.Gender, &input.SkillLevel, &ranking, &input.Bio,
 		&input.GenderPreference, &input.MinAge, &input.MaxAge, &input.SkillTolerance, &instagram,
 		&competitiveness, &format, &input.ChatEnabled)
@@ -392,6 +520,32 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
+	racquetRows, err := tx.QueryContext(ctx, `
+		SELECT r.id, r.brand, r.model, r.icon_path, pr.preferred
+		FROM profile_racquets pr JOIN racquets r ON r.id = pr.racquet_id
+		WHERE pr.profile_id = $1 ORDER BY pr.display_order`, userID)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	racquets := make([]racquetSummary, 0)
+	for racquetRows.Next() {
+		var summary racquetSummary
+		if err := racquetRows.Scan(&summary.ID, &summary.Brand, &summary.Model, &summary.IconURL, &summary.Preferred); err != nil {
+			_ = racquetRows.Close()
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+		racquets = append(racquets, summary)
+	}
+	if err := racquetRows.Close(); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if err := racquetRows.Err(); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
 	var birthDate time.Time
 	if err := tx.QueryRowContext(ctx, "SELECT birth_date FROM users WHERE id = $1", userID).Scan(&birthDate); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -402,5 +556,64 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, input)
+	httpapi.WriteJSON(w, http.StatusOK, profileResponse{
+		profileInput: input,
+		AvatarURL:    avatarURL,
+		AvatarLabel:  avatarLabel,
+		Racquets:     racquets,
+	})
+}
+
+// Avatars serves the authenticated preset portrait catalogue.
+func (s *Service) Avatars(w http.ResponseWriter, r *http.Request, _ string) {
+	httpapi.PreventCaching(w)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, asset_path, label FROM avatars ORDER BY display_order")
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	defer rows.Close()
+	avatars := make([]AvatarOption, 0)
+	for rows.Next() {
+		var option AvatarOption
+		if err := rows.Scan(&option.ID, &option.URL, &option.Label); err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+		avatars = append(avatars, option)
+	}
+	if err := rows.Err(); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"avatars": avatars})
+}
+
+// Racquets serves the authenticated curated racquet catalogue.
+func (s *Service) Racquets(w http.ResponseWriter, r *http.Request, _ string) {
+	httpapi.PreventCaching(w)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, brand, model, icon_path FROM racquets ORDER BY display_order")
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	defer rows.Close()
+	racquets := make([]RacquetOption, 0)
+	for rows.Next() {
+		var option RacquetOption
+		if err := rows.Scan(&option.ID, &option.Brand, &option.Model, &option.IconURL); err != nil {
+			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+			return
+		}
+		racquets = append(racquets, option)
+	}
+	if err := rows.Err(); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"racquets": racquets})
 }

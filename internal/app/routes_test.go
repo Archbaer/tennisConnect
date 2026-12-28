@@ -82,6 +82,8 @@ func TestMuxRoutesAuthEndpoints(t *testing.T) {
 		{name: "session", method: http.MethodGet, path: "/api/v1/auth/session", want: http.StatusUnauthorized},
 		{name: "get profile unauthorized", method: http.MethodGet, path: "/api/v1/profile", want: http.StatusUnauthorized},
 		{name: "put profile unauthorized", method: http.MethodPut, path: "/api/v1/profile", body: `{}`, contentType: "application/json", want: http.StatusUnauthorized},
+		{name: "avatars unauthorized", method: http.MethodGet, path: "/api/v1/avatars", want: http.StatusUnauthorized},
+		{name: "racquets unauthorized", method: http.MethodGet, path: "/api/v1/racquets", want: http.StatusUnauthorized},
 		{name: "upload photo unauthorized", method: http.MethodPost, path: "/api/v1/photos", want: http.StatusUnauthorized},
 		{name: "process photo unauthorized", method: http.MethodPost, path: "/api/v1/photos/00000000-0000-4000-8000-000000000000/process", want: http.StatusUnauthorized},
 		{name: "list photos unauthorized", method: http.MethodGet, path: "/api/v1/photos", want: http.StatusUnauthorized},
