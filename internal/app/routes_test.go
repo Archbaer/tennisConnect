@@ -208,8 +208,8 @@ func TestLocationRoutesRequireSession(t *testing.T) {
 	discoveryRequest := authenticatedRequest(t, http.MethodGet, "/api/v1/discovery", "", cookie)
 	discoveryResponse := httptest.NewRecorder()
 	handler.ServeHTTP(discoveryResponse, discoveryRequest)
-	if discoveryResponse.Code != http.StatusServiceUnavailable {
-		t.Fatalf("unconfigured discovery status = %d, want 503", discoveryResponse.Code)
+	if discoveryResponse.Code != http.StatusConflict {
+		t.Fatalf("incomplete-profile discovery status = %d, want 409", discoveryResponse.Code)
 	}
 	if discoveryResponse.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("discovery response headers = %v", discoveryResponse.Header())

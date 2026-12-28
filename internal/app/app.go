@@ -158,7 +158,7 @@ func Run() error {
 		PublicKey: cfg.VAPIDPublicKey, PrivateKey: cfg.VAPIDPrivateKey, Subject: cfg.VAPIDSubject,
 		AllowLoopback: !cfg.CookieSecure,
 	}
-	discoverySvc := &discovery.Service{DB: db, Presigner: photoStore}
+	discoverySvc := &discovery.Service{DB: db}
 	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Presigner: photoStore,
 		NotifyMatch: func(ctx context.Context, userID string) { pushSvc.NotifyKind(ctx, userID, "new_match") }}
 

@@ -66,11 +66,6 @@ func seedLoadData(t testing.TB) string {
 		WHERE u.`+loadSeedSQL)
 
 	mustExec(t, `
-		INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-		SELECT u.id, 'photos/load/' || u.id, 1, 'approved'
-		FROM users u WHERE u.`+loadSeedSQL)
-
-	mustExec(t, `
 		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label, travel_lat, travel_lon, travel_area_label, travel_expires_at)
 		WITH seeded AS (
 			SELECT id, row_number() OVER (ORDER BY id) AS rn
@@ -90,7 +85,7 @@ func seedLoadData(t testing.TB) string {
 			CASE WHEN seeded.rn % 20 = 0 THEN now() + interval '7 days' END
 		FROM seeded`)
 
-	for _, table := range []string{"users", "profiles", "availability", "photos", "locations"} {
+	for _, table := range []string{"users", "profiles", "availability", "locations"} {
 		mustExec(t, "ANALYZE "+table)
 	}
 
@@ -108,9 +103,6 @@ func seedLoadData(t testing.TB) string {
 	mustExec(t, `
 		INSERT INTO availability (profile_id, weekday, start_time, end_time)
 		VALUES ($1, 2, '18:00', '21:00')`, viewerID)
-	mustExec(t, `
-		INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-		VALUES ($1, 'photos/load-viewer', 1, 'approved')`, viewerID)
 	mustExec(t, `
 		INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
 		VALUES ($1, $3, $2, 'Load area')`,
@@ -202,7 +194,7 @@ func BenchmarkDiscoveryLoadGate(b *testing.B) {
 	plan := explainCandidateQuery(b, viewerID)
 	b.Logf("candidate plan:\n%s", plan)
 
-	service := &Service{DB: testutil.DB, Presigner: newFakePresigner()}
+	service := &Service{DB: testutil.DB}
 	b.ResetTimer()
 	for range b.N {
 		soakDiscovery(b, service, viewerID, seconds)

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -18,7 +17,6 @@ import (
 	"time"
 
 	"tennisconnect/internal/httpapi"
-	photopkg "tennisconnect/internal/photos"
 	"tennisconnect/internal/sessions"
 )
 
@@ -30,10 +28,10 @@ const (
 	maxLimit      = 50
 	defaultLimit  = 20
 	metresPerMile = 1609.344
-	photoLimit    = 3
-	photoExpiry   = 5 * time.Minute
 	requestBudget = 10 * time.Second
 )
+
+var london, _ = time.LoadLocation("Europe/London")
 
 // latDeltaDegrees converts a radius in miles to a latitude delta in degrees
 // (bbox prefilter for candidateQuery; longitude delta scales by 1/cos(lat) in SQL).
@@ -44,18 +42,20 @@ func latDeltaDegrees(radiusMiles int) float64 {
 	return float64(radiusMiles) * metresPerMile / 6371000 * 180 / math.Pi * 1.001
 }
 
-// Presigner issues a short-lived URL for one approved photo object. It is a
-// narrow interface so discovery never depends on the storage implementation.
-type Presigner interface {
-	PresignGet(ctx context.Context, key string, duration time.Duration) (string, error)
-}
-
 // Service serves discovery pages.
 type Service struct {
-	DB        *sql.DB
-	Presigner Presigner
+	DB *sql.DB
+	// Now is an optional clock injection for deterministic availability tests.
+	Now func() time.Time
 	// afterCandidates is a test hook for repeatable-read snapshot checks.
 	afterCandidates func()
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 type pageRequest struct {
@@ -121,9 +121,11 @@ scored AS (
 	) d
 	WHERE d.dist_m <= $2
 )
-SELECT s.user_id, s.display_miles, p.display_name, p.gender, p.skill_level, p.bio, u.birth_date, p.competitiveness, p.format
+SELECT s.user_id, s.display_miles, p.display_name, p.gender, p.skill_level, p.bio, u.birth_date, p.competitiveness, p.format,
+	p.avatar_id, av.asset_path, av.label
 FROM scored s
 JOIN profiles p ON p.user_id = s.user_id
+JOIN avatars av ON av.id = p.avatar_id
 JOIN users u ON u.id = s.user_id
 JOIN viewer_profile vp ON true
 JOIN viewer_user vu ON true
@@ -149,10 +151,6 @@ WHERE s.user_id <> $1
 	)
 	AND u.birth_date <= (current_date - interval '18 years')::date
 	AND u.last_active_at > now() - interval '7 days'
-	AND EXISTS (
-		SELECT 1 FROM photos ph
-		WHERE ph.owner_id = u.id AND ph.moderation_status = 'approved'
-	)
 	AND (vp.gender_preference = 'all'
 		OR (vp.gender_preference = 'women' AND p.gender = 'woman')
 		OR (vp.gender_preference = 'men' AND p.gender = 'man'))
@@ -194,12 +192,6 @@ FROM availability
 WHERE profile_id = $1
 ORDER BY weekday, start_time, end_time`
 
-const photoQuery = `
-SELECT owner_id, object_key
-FROM photos
-WHERE owner_id = ANY($1::uuid[]) AND moderation_status = 'approved'
-ORDER BY owner_id, display_order`
-
 type slot struct {
 	weekday int
 	start   string
@@ -216,30 +208,46 @@ type candidateRow struct {
 	birthDate    time.Time
 	competitive  sql.NullString
 	format       sql.NullString
-}
-
-type photoRow struct {
-	ownerID   string
-	objectKey string
+	avatarID     string
+	avatarURL    string
+	avatarLabel  string
 }
 
 type playerCard struct {
-	PlayerID      string   `json:"player_id"`
-	DisplayName   string   `json:"display_name"`
-	Age           int      `json:"age"`
-	Gender        string   `json:"gender"`
-	SkillLevel    string   `json:"skill_level"`
-	Bio           string   `json:"bio"`
-	PlaySummary   string   `json:"play_summary"`
-	PhotoURLs     []string `json:"photo_urls"`
-	DistanceMiles int      `json:"distance_miles"`
-	// Availability labels are coarse (weekday + part of day) by design:
-	// exact slot times in list payloads would over-expose schedules.
-	// SharedAvailability is the intersection with the viewer's slots.
-	SharedAvailability []slotLabel `json:"shared_availability"`
-	Availability       []slotLabel `json:"availability"`
-	Competitiveness    string      `json:"competitiveness,omitempty"`
-	Format             string      `json:"format,omitempty"`
+	PlayerID           string            `json:"player_id"`
+	DisplayName        string            `json:"display_name"`
+	Age                int               `json:"age"`
+	Gender             string            `json:"gender"`
+	SkillLevel         string            `json:"skill_level"`
+	Bio                string            `json:"bio"`
+	PlaySummary        string            `json:"play_summary"`
+	AvatarID           string            `json:"avatar_id"`
+	AvatarURL          string            `json:"avatar_url"`
+	AvatarLabel        string            `json:"avatar_label"`
+	Racquets           []racquetSummary  `json:"racquets"`
+	DistanceMiles      int               `json:"distance_miles"`
+	SharedAvailability []slotLabel       `json:"shared_availability"`
+	Availability       []slotLabel       `json:"availability"`
+	NextAvailability   *nextAvailability `json:"next_availability,omitempty"`
+	Competitiveness    string            `json:"competitiveness,omitempty"`
+	Format             string            `json:"format,omitempty"`
+	ReliabilityPlayed  int               `json:"reliability_played"`
+	ReliabilityNoShows int               `json:"reliability_no_shows"`
+}
+
+type racquetSummary struct {
+	ID        string `json:"id"`
+	Brand     string `json:"brand"`
+	Model     string `json:"model"`
+	IconURL   string `json:"icon_url"`
+	Preferred bool   `json:"preferred"`
+}
+
+type nextAvailability struct {
+	Weekday int    `json:"weekday"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+	Date    string `json:"date"`
 }
 
 // slotLabel is one coarse availability chip: a weekday (1=Mon..7=Sun)
@@ -340,9 +348,7 @@ type detailSlot struct {
 
 type detailCard struct {
 	playerCard
-	Availability       []detailSlot `json:"availability"`
-	ReliabilityPlayed  int          `json:"reliability_played"`
-	ReliabilityNoShows int          `json:"reliability_no_shows"`
+	Availability []detailSlot `json:"availability"`
 }
 
 type detailResponse struct {
@@ -352,10 +358,6 @@ type detailResponse struct {
 // Get serves GET /api/v1/discovery.
 func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 	httpapi.PreventCaching(w)
-	if s.Presigner == nil {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return
-	}
 	request, ok := parsePageRequest(r.URL.Query())
 	if !ok {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
@@ -413,7 +415,12 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	photos, err := loadPhotos(ctx, tx, ids)
+	racquets, err := loadRacquets(ctx, tx, ids)
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	reliability, err := sessions.ReliabilityCountsMany(ctx, tx, ids)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -422,42 +429,36 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-
-	urls := make(map[string][]string, len(candidates))
-	for _, photo := range photos {
-		if len(urls[photo.ownerID]) >= photoLimit {
-			continue
-		}
-		signed, err := s.Presigner.PresignGet(ctx, photopkg.ThumbKey(photo.objectKey), photoExpiry)
-		if err != nil {
-			// A single unusable URL must not fail the page; never log the key.
-			slog.Warn("discovery photo URL unavailable", "event", "provider.photo_url_failed", "provider", "s3", "operation", "presign_get")
-			continue
-		}
-		urls[photo.ownerID] = append(urls[photo.ownerID], signed)
-	}
+	now := s.now()
 
 	cards := make([]cardResponse, 0, len(candidates))
 	for _, candidate := range candidates {
-		photoURLs := urls[candidate.userID]
-		if photoURLs == nil {
-			photoURLs = []string{}
-		}
 		shared, all := availabilityLabels(availability[candidate.userID], viewerAvailability[userID])
+		summary := racquets[candidate.userID]
+		if summary == nil {
+			summary = []racquetSummary{}
+		}
+		counts := reliability[candidate.userID]
 		cards = append(cards, cardResponse{Player: playerCard{
 			PlayerID:           candidate.userID,
 			DisplayName:        candidate.displayName,
-			Age:                ageAt(candidate.birthDate, time.Now().UTC()),
+			Age:                ageAt(candidate.birthDate, now.UTC()),
 			Gender:             candidate.gender,
 			SkillLevel:         candidate.skillLevel,
 			Bio:                candidate.bio,
 			PlaySummary:        playSummary(availability[candidate.userID]),
-			PhotoURLs:          photoURLs,
+			AvatarID:           candidate.avatarID,
+			AvatarURL:          candidate.avatarURL,
+			AvatarLabel:        candidate.avatarLabel,
+			Racquets:           summary,
 			DistanceMiles:      candidate.displayMiles,
 			SharedAvailability: shared,
 			Availability:       all,
+			NextAvailability:   nextMatchingWindow(availability[candidate.userID], viewerAvailability[userID], now),
 			Competitiveness:    candidate.competitive.String,
 			Format:             candidate.format.String,
+			ReliabilityPlayed:  counts.Played,
+			ReliabilityNoShows: counts.NoShows,
 		}})
 	}
 	response := pageResponse{Cards: cards}
@@ -473,10 +474,6 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 // predicates and presigner as the page; any hidden state is a 404.
 func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) {
 	httpapi.PreventCaching(w)
-	if s.Presigner == nil {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return
-	}
 	targetID := strings.ToLower(r.PathValue("id"))
 	if !validUUID(targetID) {
 		httpapi.WriteError(w, http.StatusNotFound, "player not found")
@@ -526,7 +523,12 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	photos, err := loadPhotos(ctx, tx, []string{candidate.userID})
+	racquets, err := loadRacquets(ctx, tx, []string{candidate.userID})
+	if err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	reliability, err := sessions.ReliabilityCountsMany(ctx, tx, []string{candidate.userID})
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -536,42 +538,39 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		return
 	}
 
-	urls := make([]string, 0, photoLimit)
-	for _, photo := range photos {
-		if len(urls) >= photoLimit {
-			break
-		}
-		signed, err := s.Presigner.PresignGet(ctx, photopkg.ThumbKey(photo.objectKey), photoExpiry)
-		if err != nil {
-			slog.Warn("discovery photo URL unavailable", "event", "provider.photo_url_failed", "provider", "s3", "operation", "presign_get")
-			continue
-		}
-		urls = append(urls, signed)
-	}
 	availability := make([]detailSlot, len(slots))
 	for index, item := range slots {
 		availability[index] = detailSlot{Weekday: item.weekday, Start: item.start, End: item.end}
 	}
 	shared, _ := availabilityLabels(slots, viewerAvailability[userID])
-	played, noShows, _ := sessions.ReliabilityCounts(ctx, s.DB, candidate.userID)
+	summary := racquets[candidate.userID]
+	if summary == nil {
+		summary = []racquetSummary{}
+	}
+	counts := reliability[candidate.userID]
+	now := s.now()
 	httpapi.WriteJSON(w, http.StatusOK, detailResponse{Player: detailCard{
 		playerCard: playerCard{
 			PlayerID:           candidate.userID,
 			DisplayName:        candidate.displayName,
-			Age:                ageAt(candidate.birthDate, time.Now().UTC()),
+			Age:                ageAt(candidate.birthDate, now.UTC()),
 			Gender:             candidate.gender,
 			SkillLevel:         candidate.skillLevel,
 			Bio:                candidate.bio,
 			PlaySummary:        playSummary(slots),
-			PhotoURLs:          urls,
+			AvatarID:           candidate.avatarID,
+			AvatarURL:          candidate.avatarURL,
+			AvatarLabel:        candidate.avatarLabel,
+			Racquets:           summary,
 			DistanceMiles:      candidate.displayMiles,
 			SharedAvailability: shared,
+			NextAvailability:   nextMatchingWindow(slots, viewerAvailability[userID], now),
 			Competitiveness:    candidate.competitive.String,
 			Format:             candidate.format.String,
+			ReliabilityPlayed:  counts.Played,
+			ReliabilityNoShows: counts.NoShows,
 		},
-		Availability:       availability,
-		ReliabilityPlayed:  played,
-		ReliabilityNoShows: noShows,
+		Availability: availability,
 	}})
 }
 
@@ -589,7 +588,7 @@ func (s *Service) viewerEligible(ctx context.Context, tx *sql.Tx, w http.Respons
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return false
 	}
-	if ageAt(birthDate, time.Now().UTC()) < 18 {
+	if ageAt(birthDate, s.now().UTC()) < 18 {
 		httpapi.WriteError(w, http.StatusConflict, "complete your profile")
 		return false
 	}
@@ -604,17 +603,6 @@ func (s *Service) viewerEligible(ctx context.Context, tx *sql.Tx, w http.Respons
 		httpapi.WriteError(w, http.StatusConflict, "set your area")
 		return false
 	}
-
-	if err := tx.QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM photos WHERE owner_id = $1 AND moderation_status = 'approved')",
-		userID).Scan(&hasLocation); err != nil {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
-		return false
-	}
-	if !hasLocation {
-		httpapi.WriteError(w, http.StatusConflict, "one photo must be approved")
-		return false
-	}
 	return true
 }
 
@@ -625,7 +613,8 @@ func scanCandidates(rows *sql.Rows) ([]candidateRow, error) {
 		var candidate candidateRow
 		if err := rows.Scan(&candidate.userID, &candidate.displayMiles, &candidate.displayName,
 			&candidate.gender, &candidate.skillLevel, &candidate.bio, &candidate.birthDate,
-			&candidate.competitive, &candidate.format); err != nil {
+			&candidate.competitive, &candidate.format,
+			&candidate.avatarID, &candidate.avatarURL, &candidate.avatarLabel); err != nil {
 			return nil, err
 		}
 		candidates = append(candidates, candidate)
@@ -671,24 +660,92 @@ func loadDetailAvailability(ctx context.Context, tx *sql.Tx, id string) ([]slot,
 	return slots, rows.Err()
 }
 
-func loadPhotos(ctx context.Context, tx *sql.Tx, ids []string) ([]photoRow, error) {
+func loadRacquets(ctx context.Context, tx *sql.Tx, ids []string) (map[string][]racquetSummary, error) {
+	byProfile := make(map[string][]racquetSummary, len(ids))
 	if len(ids) == 0 {
-		return nil, nil
+		return byProfile, nil
 	}
-	rows, err := tx.QueryContext(ctx, photoQuery, ids)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT pr.profile_id, r.id, r.brand, r.model, r.icon_path, pr.preferred
+		FROM profile_racquets pr JOIN racquets r ON r.id = pr.racquet_id
+		WHERE pr.profile_id = ANY($1::uuid[])
+		ORDER BY pr.profile_id, pr.display_order`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	photos := make([]photoRow, 0, len(ids)*photoLimit)
 	for rows.Next() {
-		var photo photoRow
-		if err := rows.Scan(&photo.ownerID, &photo.objectKey); err != nil {
+		var profileID string
+		var summary racquetSummary
+		if err := rows.Scan(&profileID, &summary.ID, &summary.Brand, &summary.Model, &summary.IconURL, &summary.Preferred); err != nil {
 			return nil, err
 		}
-		photos = append(photos, photo)
+		byProfile[profileID] = append(byProfile[profileID], summary)
 	}
-	return photos, rows.Err()
+	return byProfile, rows.Err()
+}
+
+// nextMatchingWindow returns the earliest shared slot whose end is still in
+// the future in Europe/London. Empty overlap returns nil rather than inventing
+// a play time.
+func nextMatchingWindow(owner, viewer []slot, now time.Time) *nextAvailability {
+	if london == nil {
+		return nil
+	}
+	localNow := now.In(london)
+	startOfToday := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, london)
+	for offset := 0; offset <= 7; offset++ {
+		date := startOfToday.AddDate(0, 0, offset)
+		isoWeekday := int(date.Weekday())
+		if isoWeekday == 0 {
+			isoWeekday = 7
+		}
+		var bestStart, bestEnd string
+		var bestStartTime, bestEndTime time.Time
+		for _, own := range owner {
+			if own.weekday != isoWeekday {
+				continue
+			}
+			for _, theirs := range viewer {
+				if theirs.weekday != isoWeekday {
+					continue
+				}
+				start, end := own.start, own.end
+				if theirs.start > start {
+					start = theirs.start
+				}
+				if theirs.end < end {
+					end = theirs.end
+				}
+				if start >= end {
+					continue
+				}
+				startClock, errStart := time.Parse("15:04", start)
+				endClock, errEnd := time.Parse("15:04", end)
+				if errStart != nil || errEnd != nil {
+					continue
+				}
+				candidateStart := time.Date(date.Year(), date.Month(), date.Day(), startClock.Hour(), startClock.Minute(), 0, 0, london)
+				candidateEnd := time.Date(date.Year(), date.Month(), date.Day(), endClock.Hour(), endClock.Minute(), 0, 0, london)
+				if !candidateEnd.After(localNow) {
+					continue
+				}
+				if bestStart == "" || candidateStart.Before(bestStartTime) {
+					bestStart, bestEnd = start, end
+					bestStartTime, bestEndTime = candidateStart, candidateEnd
+				}
+			}
+		}
+		if bestStart != "" && bestEndTime.After(localNow) {
+			return &nextAvailability{
+				Weekday: isoWeekday,
+				Start:   bestStart,
+				End:     bestEnd,
+				Date:    date.Format("2006-01-02"),
+			}
+		}
+	}
+	return nil
 }
 
 func parsePageRequest(values url.Values) (pageRequest, bool) {
