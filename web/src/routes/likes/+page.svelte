@@ -1,0 +1,115 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { ApiError, apiJSON, type DiscoveryCard, type ReactionOutcome } from '#lib/api';
+  import ClubCard from '#lib/ClubCard.svelte';
+  import { noteMatchCreated } from '#lib/matchState';
+  import { online } from '#lib/offline';
+  import { refreshPendingLikes } from '#lib/likesState';
+  import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
+  import { showToast } from '#lib/toasts';
+
+  let cards = $state<DiscoveryCard[]>([]);
+  let cursor = $state<string | null>(null);
+  let loading = $state(true);
+  let acting = $state('');
+  let error = $state('');
+  let status = $state('');
+  let heading: HTMLHeadingElement;
+
+  let card = $derived(cards[0]);
+
+  onMount(() => void load(true));
+
+  async function load(reset: boolean) {
+    loading = true;
+    error = '';
+    try {
+      const query = new URLSearchParams({ limit: '20' });
+      if (!reset && cursor) query.set('cursor', cursor);
+      const page = await apiJSON<{ cards: DiscoveryCard[]; next_cursor: string | null; pending_count: number }>(
+        `/api/v1/likes/incoming?${query}`
+      );
+      cards = reset ? page.cards : [...cards, ...page.cards];
+      cursor = page.next_cursor;
+    } catch (problem) {
+      error = problem instanceof ApiError && problem.status === 409
+        ? problem.message
+        : problem instanceof Error ? problem.message : 'Likes are unavailable.';
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function react(targetID: string, action: 'like' | 'pass') {
+    acting = targetID;
+    error = '';
+    try {
+      const result = await apiJSON<{ outcome: ReactionOutcome; match_id?: string }>('/api/v1/reactions', {
+        method: 'POST',
+        body: JSON.stringify({ target_id: targetID, action, source: 'likes' })
+      });
+      cards = cards.filter((item) => item.player.player_id !== targetID);
+      await refreshPendingLikes();
+      if (!cards.length && cursor) await load(false);
+      const next = cards[0]?.player;
+      status = next ? `Next player: ${next.display_name}.` : 'Likes queue complete.';
+      if (result.outcome === 'matched' && result.match_id) {
+        noteMatchCreated();
+        showToast("It's a match!", { announce: false });
+        await goto(`/matches/${result.match_id}/new`);
+      } else {
+        showToast(action === 'pass' ? 'Pass saved.' : 'Like saved.');
+        heading?.focus({ preventScroll: true });
+      }
+    } catch (problem) {
+      if (problem instanceof ApiError && (problem.status === 409 || problem.status === 404)) {
+        await load(true);
+        await refreshPendingLikes();
+      }
+      error = problem instanceof Error ? problem.message : 'That reaction did not save.';
+    } finally {
+      acting = '';
+    }
+  }
+
+  async function afterBlock(targetID: string) {
+    cards = cards.filter((item) => item.player.player_id !== targetID);
+    await refreshPendingLikes();
+  }
+</script>
+
+<svelte:head><title>Likes you · Tennis Connect</title></svelte:head>
+
+<section class="page narrow stack">
+  <header class="page-head">
+    <div>
+      <p class="kicker">They already said yes</p>
+      <h1 tabindex="-1" bind:this={heading}>Likes you</h1>
+      <p class="muted mb-0">Like back to match, or pass.</p>
+    </div>
+  </header>
+  <p class="visually-hidden" role="status" aria-live="polite">{status}</p>
+  {#if error}<p class="alert alert-danger" role="alert">{error}</p>{/if}
+  {#if loading}
+    <LoadingSkeleton variant="discover" />
+  {:else if !card}
+    <div class="sheet-card stack">
+      <h2>No pending likes</h2>
+      <p class="muted mb-0">New likes will appear here.</p>
+      <a class="btn btn-primary align-self-start" href="/discover">Go to Discover</a>
+    </div>
+  {:else}
+    <ClubCard
+      player={card.player}
+      profileHref={`/discover/${card.player.player_id}`}
+      busy={acting === card.player.player_id || !$online}
+      onlike={() => react(card.player.player_id, 'like')}
+      onpass={() => react(card.player.player_id, 'pass')}
+      onsafety={() => void afterBlock(card.player.player_id)}
+    />
+    {#if cursor}
+      <button class="btn btn-outline-secondary" disabled={loading} onclick={() => load(false)}>More likes</button>
+    {/if}
+  {/if}
+</section>

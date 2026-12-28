@@ -7,6 +7,7 @@ import Icon from '#lib/Icon.svelte';
   import '../app.css';
   import { online, watchConnectivity } from '#lib/offline';
   import { unrevealedMatches } from '#lib/matchState';
+  import { pendingLikes, refreshPendingLikes } from '#lib/likesState';
   import { apiJSON } from '#lib/api';
   import { loadSession, session } from '#lib/session';
   import { initTheme, theme, toggleTheme } from '#lib/theme';
@@ -14,9 +15,9 @@ import Icon from '#lib/Icon.svelte';
 
   let { children } = $props();
 
-  const protectedPrefixes = ['/dashboard', '/discover', '/matches', '/profile', '/onboarding', '/settings', '/account'];
+  const protectedPrefixes = ['/dashboard', '/discover', '/likes', '/matches', '/profile', '/onboarding', '/settings', '/account'];
 
-  const tabRoutes = ['/dashboard', '/discover', '/matches', '/profile', '/settings'];
+  const tabRoutes = ['/dashboard', '/discover', '/likes', '/matches', '/profile', '/settings'];
 
   let signedIn = $derived($session === 'signed-in');
   let watchlisted = $state(false);
@@ -31,7 +32,10 @@ import Icon from '#lib/Icon.svelte';
   }
 
   $effect(() => {
-    if (signedIn) void loadSafetyNotice();
+    if (signedIn) {
+      void loadSafetyNotice();
+      void refreshPendingLikes();
+    }
   });
   let pageTitle = $derived(titleFor(page.url.pathname));
   let sectionTitle = $derived(sectionFor(page.url.pathname));
@@ -53,6 +57,7 @@ import Icon from '#lib/Icon.svelte';
   function sectionFor(path: string): string {
     if (path.startsWith('/dashboard')) return 'Dashboard';
     if (path.startsWith('/discover')) return 'Discover';
+    if (path.startsWith('/likes')) return 'Likes you';
     if (path.startsWith('/matches')) return 'Matches';
     if (path.startsWith('/profile')) return 'Your card';
     if (path.startsWith('/settings') || path.startsWith('/account')) return 'Account';
@@ -70,6 +75,7 @@ import Icon from '#lib/Icon.svelte';
     if (path === '/onboarding') return 'Set up your card';
     if (path === '/discover') return 'Discover';
     if (/^\/discover\/[^/]+$/.test(path)) return 'Player profile';
+    if (path === '/likes') return 'Likes you';
     if (path === '/matches') return 'Matches';
     if (/^\/matches\/[^/]+\/new$/.test(path)) return "It's a match";
     if (/^\/matches\/[^/]+$/.test(path)) return 'Match';
@@ -154,6 +160,15 @@ import Icon from '#lib/Icon.svelte';
             <span>Discover</span>
           </a>
           <a
+            class:active={isActive('/likes')}
+            aria-current={isActive('/likes') ? 'page' : undefined}
+            href="/likes"
+          >
+            <Icon name="heart-fill" />
+            <span>Likes you</span>
+            {#if $pendingLikes > 0}<span class="nav-count" aria-hidden="true">{$pendingLikes}</span>{/if}
+          </a>
+          <a
             class:active={isActive('/profile')}
             aria-current={isActive('/profile') ? 'page' : undefined}
             href="/profile"
@@ -173,7 +188,7 @@ import Icon from '#lib/Icon.svelte';
 
         <div class="sidebar-foot">
           <p class="kicker">Private by design</p>
-          <p>Exact areas stay on the server. Photos are checked before anyone sees them.</p>
+          <p>Exact areas stay on the server. Profiles use preset portraits and real session history.</p>
         </div>
       </div>
     </aside>
@@ -260,6 +275,10 @@ import Icon from '#lib/Icon.svelte';
       <a href="/discover" class:active={isActive('/discover')} aria-current={isActive('/discover') ? 'page' : undefined}>
         <Icon name="compass" />
         <span>Discover</span>
+      </a>
+      <a href="/likes" class:active={isActive('/likes')} aria-current={isActive('/likes') ? 'page' : undefined}>
+        <Icon name="heart-fill" />
+        <span>Likes you{#if $pendingLikes > 0}, {$pendingLikes} new{/if}</span>
       </a>
       <a href="/matches" class:active={isActive('/matches')} aria-current={isActive('/matches') ? 'page' : undefined}>
         <Icon name="people" />
@@ -569,7 +588,7 @@ import Icon from '#lib/Icon.svelte';
       bottom: 0;
       z-index: 30;
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       padding-bottom: var(--tab-bar-safe);
       border-top: 1px solid var(--line);
       background: var(--tab-bg);
@@ -598,11 +617,15 @@ import Icon from '#lib/Icon.svelte';
       --tab-index: 4;
     }
 
+    .tab-bar[data-active='5'] {
+      --tab-index: 5;
+    }
+
     .tab-indicator {
       position: absolute;
       top: -1px;
       left: 0;
-      width: 20%;
+      width: calc(100% / 6);
       height: 3px;
       transform: translateX(calc(var(--tab-index, 0) * 100%));
       transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;

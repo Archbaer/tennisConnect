@@ -95,7 +95,7 @@ for (const screen of screens) {
   });
 }
 
-test('@mobile bottom tab bar has five thumb-friendly targets', async ({ page }) => {
+test('@mobile bottom tab bar has six thumb-friendly targets', async ({ page }) => {
   await mockSignedIn(page);
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/dashboard');
@@ -104,9 +104,9 @@ test('@mobile bottom tab bar has five thumb-friendly targets', async ({ page }) 
   const tabBar = page.getByRole('navigation', { name: 'Primary mobile' });
   await expect(tabBar).toBeVisible();
   const links = tabBar.getByRole('link');
-  await expect(links).toHaveCount(5);
+  await expect(links).toHaveCount(6);
 
-  for (const name of ['Dashboard', 'Discover', 'Matches', 'You', 'Settings']) {
+  for (const name of ['Dashboard', 'Discover', 'Likes you', 'Matches', 'You', 'Settings']) {
     const box = await tabBar.getByRole('link', { name: new RegExp(`^${name}`) }).boundingBox();
     expect(box, `${name} tab`).not.toBeNull();
     expect(box!.height).toBeGreaterThanOrEqual(44);
