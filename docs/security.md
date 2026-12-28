@@ -213,19 +213,17 @@ or reviewer evidence URLs after their five-minute lifetime.
 - Playwright covers desktop Chromium, desktop WebKit and mobile Chromium.
   Real iOS Safari and Android Chrome device passes remain manual launch gates.
 
-## Final verification, 2026-11-24
+## Verification record, 2026-12-28
 
-- `go test -race ./...` against PostgreSQL: all packages pass.
-- `go vet ./...`, `gofmt -l .`, `go mod verify`, `go mod tidy -diff`: clean.
-- `govulncheck ./...`: no vulnerabilities (toolchain go1.26.11).
-- `gitleaks detect --source .`: 99 commits, no leaks.
-- `npm run check`: 0 errors, 0 warnings.
-- `npm run test`: 4 tests pass.
-- `npm run test:e2e`: 10 Chromium tests pass, including real-API authorization flows and serious/critical axe.
-- `npm audit --omit=dev`: 0 vulnerabilities.
-- `docker build` plus container `/` and `/healthz` smoke test: 200.
-- Production load, iOS Safari, Android Chrome, PITR drills and public deployment
-  are not covered by this run. See `docs/deploy.md`.
+- `go test -race -count=2 -shuffle=on ./...` against PostgreSQL: all packages pass.
+- `go vet ./...`, `gofmt -l .`, `go mod verify`, `go mod tidy -diff`, `go build ./...`: clean.
+- Migration CI script: all migrations applied from an empty schema twice; exact table set matched.
+- `npm run check`: 0 errors, 0 warnings; `npm run test`: 51 tests pass; `npm run build`: static build passes.
+- `npm run test:e2e`: 175 Playwright tests pass across desktop Chromium, desktop WebKit and mobile Chromium (175 includes identity/catalogue, real-API queues, outcome animation/reduced motion/focus, 320px, axe light/dark, CSP and legacy photo-route 404 checks).
+- `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities.
+- Required CI checks on PR #109 all pass (`verify`, `lint`, `build`, `test-nodb`, `web`, `migrations`, `security`, `dependency-review`).
+- Independent Oracle privacy/auth/matching/animation review: confirmed findings fixed with regression tests (degenerate CSS playback, Likes-you Safety, Discover detail outcomes, focus restoration, Escape cancel, safety badge refresh, docs wording).
+- Production load/dense-city soak, real iOS Safari and Android Chrome device passes, and the VM backup/restore drill are not covered by this record. See `docs/deploy.md`.
 
 ## Verification before merge
 

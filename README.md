@@ -49,6 +49,19 @@ flowchart LR
 
 Both decks share server-authoritative reaction outcomes (`liked`, `matched`, `passed`, `missed_like`). Production animations run only for a match, a Discover hidden-like miss, or a successful pass in Likes you; ordinary outcomes advance quietly. Reduced-motion users get a static 650 ms result.
 
+### Reaction outcomes and accessibility
+
+| Queue / action | Server outcome | Production behaviour |
+| --- | --- | --- |
+| Ordinary Like in Discover | `liked` | Record, refresh shared count, advance quietly with toast |
+| Reciprocal Like in Discover or Likes you | `matched` | Record match, refresh badge, show green **Match!** scene, then focus next card; no auto-navigation to match reveal |
+| Ordinary Pass in Discover | `passed` | Record, refresh shared count, advance quietly with toast |
+| Pass on a hidden incoming like in Discover | `missed_like` | Record, refresh count, show red **Missed match** scene, then focus next card |
+| Pass in Likes you | `passed` | Record, refresh count, show red **Passed** scene, then focus next card |
+| Failure or stale 404/409/410 | error | No success scene; show real error, refresh count and reload stale queue state |
+
+The scene uses a native modal `<dialog>` and cannot be dismissed early with Escape; animations settle before the scene closes and focus returns to the next real player or the page heading. Discover detail uses the same outcome flow and returns to Discover.
+
 ### Safety and account
 
 ```mermaid
@@ -68,7 +81,7 @@ flowchart LR
 | Decision | Reason |
 | --- | --- |
 | Go stdlib `net/http`, pgx v5 | Small surface, explicit routing and SQL |
-| PostgreSQL 18 + PostGIS source of truth | Snapped lat/lng bbox + haversine, travel and filters run server-side |
+| PostgreSQL 18 source of truth | Snapped lat/lng bbox + haversine, travel and filters run server-side |
 | Whole-mile distance buckets | Prevents coordinate triangulation |
 | Preset avatar and racquet catalogues | Upload-free identity; trusted static SVG paths; no photo upload or approval gate |
 | Private evidence volume + HMAC-signed URLs | Chat-abuse screenshots only; validated and re-encoded; reviewer-only access; keys and paths never exposed |
@@ -95,10 +108,25 @@ flowchart LR
 | Backend | Shipped: auth, profiles with preset avatars/racquets, location, discovery, Likes you/reactions, matches, safety/account, evidence-only uploads, E2E chat, sessions, digest, Web Push |
 | Frontend | Shipped: onboarding, Club discovery cards, Likes you queue, accessible reaction scenes, matches + session booking, profile/settings, safety, chat, account, reviewer console |
 | Deployable image | Shipped: multi-stage distroless, non-root, container smoke test |
+| Automated tests | Go suite on mandatory PostgreSQL (`-race -count=2 -shuffle=on`), 51 Vitest tests, 175 Playwright tests across desktop Chromium, desktop WebKit and mobile Chromium |
 | Production load and dense-city capacity | Unproven on production-like hardware |
 | iOS Safari / Android Chrome | Automated desktop Chromium/WebKit and mobile Chromium pass in CI; manual device launch pass still open |
 | Backups / restore drill | Nightly backup script shipped; drill on the real VM still open |
 | CD | Shipped: green merges to `main` auto-deploy (GHCR + SSH); host provisioning pending |
+
+## Verification
+
+Latest verified on `main` at `7fff1e1` (2026-12-28):
+
+- `gofmt -l .`, `go mod verify`, `go vet ./...`, `go mod tidy -diff`, `go build ./...` — clean
+- `go test -race -count=2 -shuffle=on ./...` against PostgreSQL — all packages pass
+- `cd web && npm run check && npm run test && npm run build` — 0 diagnostics, 51 tests, build passed
+- `npm audit --omit=dev --audit-level=high` — 0 vulnerabilities
+- `npm run test:e2e` — 175 passed across Chromium, WebKit and mobile Chromium
+- Migration CI script — all migrations applied twice from an empty schema with exact table set
+- Independent Oracle privacy/auth/matching/animation review — confirmed findings fixed with regression tests
+
+Real iOS Safari / Android Chrome device passes, production load soak, and the VM restore drill remain launch gates.
 
 ## Docs
 
@@ -107,7 +135,15 @@ flowchart LR
 - [Security model](docs/security.md)
 - [Deployment](docs/deploy.md)
 - [Pentest scope](docs/pentest-scope.md)
-- [Final UI (Court side v2)](docs/design/final-ui.md)
-- [Court side theme](docs/design/court-side-theme.md)
-- [UX specification](docs/design/v1-ux-spec.md)
 - [CI and branch protection](docs/ci.md)
+- [Logging](docs/operations/logging.md)
+
+Current design references:
+
+- [Final UI (Court side v2)](docs/design/final-ui.md) — current Club card, Likes you, reaction scenes and app shell
+- [Palette](docs/design/palette.md) — current light/dark tokens
+
+Historical design artifacts:
+
+- [Court side theme](docs/design/court-side-theme.md) — original visual direction; `final-ui.md` wins where they differ
+- [V1 UX specification](docs/design/v1-ux-spec.md) — pre-preset-identity/photo-flow artifact; photo upload, moderation and route references are retired

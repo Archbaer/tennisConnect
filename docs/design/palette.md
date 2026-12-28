@@ -55,7 +55,7 @@ the label is dark green (`--ball-ink`), at 14.08:1 in light and 13.20:1 in dark.
 | `--chip-bg` | `#e7efe0` | `#16342f` | Neutral badge background | chip-ink 11.67 / 12.11 |
 | `--chip-ink` | `#123326` | `#e8f7ee` | Neutral badge text | see above |
 | `--chip-line` | `#d0dfc6` | `#2c5049` | Neutral badge border | decorative |
-| `--media-bg` | `#e3ecdc` | `#16342f` | Photo and skeleton placeholder | decorative |
+| `--media-bg` | `#e3ecdc` | `#16342f` | Portrait/media and skeleton placeholder | decorative |
 
 ## Status
 
