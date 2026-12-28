@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
   import { ApiError, apiJSON, type DiscoveryCard, type ReactionOutcome } from '#lib/api';
   import ClubCard from '#lib/ClubCard.svelte';
   import { noteMatchCreated } from '#lib/matchState';
   import { online } from '#lib/offline';
   import { refreshPendingLikes } from '#lib/likesState';
+  import ReactionScene from '#lib/reaction/ReactionScene.svelte';
+  import { reactionPresentation } from '#lib/reactionOutcome';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import { showToast } from '#lib/toasts';
 
@@ -16,6 +17,7 @@
   let error = $state('');
   let status = $state('');
   let heading: HTMLHeadingElement;
+  let reactionScene: ReactionScene;
 
   let card = $derived(cards[0]);
 
@@ -52,16 +54,14 @@
       cards = cards.filter((item) => item.player.player_id !== targetID);
       await refreshPendingLikes();
       if (!cards.length && cursor) await load(false);
+      const presentation = reactionPresentation(result.outcome, 'likes');
+      if (result.outcome === 'matched') noteMatchCreated();
       const next = cards[0]?.player;
       status = next ? `Next player: ${next.display_name}.` : 'Likes queue complete.';
-      if (result.outcome === 'matched' && result.match_id) {
-        noteMatchCreated();
-        showToast("It's a match!", { announce: false });
-        await goto(`/matches/${result.match_id}/new`);
-      } else {
-        showToast(action === 'pass' ? 'Pass saved.' : 'Like saved.');
-        heading?.focus({ preventScroll: true });
-      }
+      if (presentation) await reactionScene.play(presentation);
+      if (next) document.getElementById(`name-${next.player_id}`)?.focus({ preventScroll: true });
+      else heading?.focus({ preventScroll: true });
+      if (!presentation) showToast(action === 'pass' ? 'Pass saved.' : 'Like saved.');
     } catch (problem) {
       if (problem instanceof ApiError && (problem.status === 409 || problem.status === 404)) {
         await load(true);
@@ -112,4 +112,5 @@
       <button class="btn btn-outline-secondary" disabled={loading} onclick={() => load(false)}>More likes</button>
     {/if}
   {/if}
+  <ReactionScene bind:this={reactionScene} />
 </section>

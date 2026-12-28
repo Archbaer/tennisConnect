@@ -25,7 +25,7 @@
   <header class="club-head">
     <img class="club-portrait" src={player.avatar_url} alt={`${player.display_name}'s portrait`} width="88" height="88" />
     <div>
-      <h2 id={`name-${player.player_id}`}>{player.display_name}, {player.age}</h2>
+      <h2 id={`name-${player.player_id}`} tabindex="-1">{player.display_name}, {player.age}</h2>
       <p class="club-place">{distanceLabel(player.distance_miles)} · {player.availability?.[0] ? 'Near you' : 'Area hidden'}</p>
       <ul class="club-badges" aria-label="Playing style">
         <li class="badge skill">{player.skill_level}</li>
