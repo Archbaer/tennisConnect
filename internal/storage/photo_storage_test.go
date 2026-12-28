@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -90,30 +91,24 @@ func TestLocalRejectsTraversalTamperAndExpiry(t *testing.T) {
 	}
 }
 
-func TestLocalLazyThumbnailGeneration(t *testing.T) {
+func TestLocalDoesNotGenerateLegacyThumbnails(t *testing.T) {
 	store := newTestLocal(t)
 	ctx := context.Background()
-	// One legacy sanitized photo (800x400), no thumb on disk.
 	img := image.NewRGBA(image.Rect(0, 0, 800, 400))
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, nil); err != nil {
 		t.Fatal(err)
 	}
-	key := "photos/abc/sanitized.jpg"
-	if err := store.Put(ctx, key, buf.Bytes()); err != nil {
+	if err := store.Put(ctx, "photos/legacy/sanitized.jpg", buf.Bytes()); err != nil {
 		t.Fatal(err)
 	}
-	link, _ := store.PresignGet(ctx, "photos/abc/thumb.jpg", time.Minute)
+	link, _ := store.PresignGet(ctx, "photos/legacy/thumb.jpg", time.Minute)
 	rec := httptest.NewRecorder()
 	store.ServeSigned(rec, httptest.NewRequest(http.MethodGet, link, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("serve lazy thumb = %d", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("legacy thumbnail request = %d, want 404", rec.Code)
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(rec.Body.Bytes()))
-	if err != nil || cfg.Width != 320 {
-		t.Fatalf("thumb = %dx reported err=%v", cfg.Width, err)
-	}
-	if _, err := store.Get(ctx, "photos/abc/thumb.jpg"); err != nil {
-		t.Fatalf("thumb not stored: %v", err)
+	if _, err := store.Get(ctx, "photos/legacy/thumb.jpg"); !errors.Is(err, ErrObjectMissing) {
+		t.Fatalf("legacy thumbnail was generated: %v", err)
 	}
 }
