@@ -14,8 +14,8 @@ Contributor setup, migrations and local provider configuration.
 - `internal/storage` — private evidence files and HMAC-signed reviewer URLs.
 - `internal/location` — Mapbox geocoding, home area and travel destination.
 - `internal/discovery` — eligibility, filters, whole-mile Club cards and Likes-you queue.
-- `internal/textguard` — contact-detail detection shared by profile and safety.
-- `internal/saferead` — bounded reader shared by storage and evidence.
+- `internal/textguard` — contact-detail detection shared by profile.
+- `internal/saferead` — bounded reader shared by storage and location.
 - `internal/testutil` — PostgreSQL test harness and fixtures.
 - `migrations/` — operational SQL migrations; `docs/design/` — design artifacts.
 
