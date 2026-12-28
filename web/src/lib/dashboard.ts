@@ -103,7 +103,7 @@ export function buildDashboardMatches(matches: Match[]): DashboardMatch[] {
         result,
         playedAt: match.matched_at,
         hours: deriveHours(match.match_id),
-        photoUrl: match.photo_urls[0]
+        photoUrl: match.avatar_url ?? match.photo_urls?.[0]
       };
     })
     .sort((first, second) => new Date(second.playedAt).getTime() - new Date(first.playedAt).getTime());

@@ -185,7 +185,7 @@ test('toast announces a sent match request and can be dismissed', async ({ page 
   await page.route('**/api/v1/discovery?**', (route) =>
     route.fulfill({ json: { cards: [card], next_cursor: null } })
   );
-  await page.route('**/api/v1/reactions', (route) => route.fulfill({ json: { matched: false } }));
+  await page.route('**/api/v1/reactions', (route) => route.fulfill({ json: { outcome: 'liked' } }));
   await page.goto('/discover');
   await expect(page.getByRole('heading', { name: 'Priya, 32' })).toBeVisible();
 

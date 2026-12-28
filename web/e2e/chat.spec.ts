@@ -34,12 +34,22 @@ async function enableChatAndSetup(
   // through the page's own session (same-origin fetch).
   await page.evaluate(async () => {
     const profile = await (await fetch('/api/v1/profile', { credentials: 'include' })).json();
+    const { avatar_url: _avatarURL, avatar_label: _avatarLabel, age: _age, racquets: racquets = [], ...input } = profile;
     const put = await fetch('/api/v1/profile', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       // Seeded display names predate PUT grammar; normalize for the echo.
-      body: JSON.stringify({ ...profile, display_name: 'Player', chat_enabled: true })
+      body: JSON.stringify({
+        ...input,
+        display_name: 'Player',
+        chat_enabled: true,
+        avatar_id: profile.avatar_id,
+        racquets: racquets.map((racquet: { id: string; preferred: boolean }) => ({
+          racquet_id: racquet.id,
+          preferred: racquet.preferred
+        }))
+      })
     });
     if (!put.ok) throw new Error(`enable failed: ${put.status} ${await put.text()}`);
   });

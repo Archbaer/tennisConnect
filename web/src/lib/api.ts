@@ -55,7 +55,19 @@ export async function apiJSON<T>(path: string, init: RequestInit = {}): Promise<
 
 export type Availability = { weekday: number; start: string; end: string };
 
+export type RacquetSummary = {
+  id: string;
+  brand: string;
+  model: string;
+  icon_url: string;
+  preferred: boolean;
+};
+
 export type Profile = {
+  avatar_id?: string;
+  avatar_url?: string;
+  avatar_label?: string;
+  racquets?: RacquetSummary[];
   display_name: string;
   gender: 'woman' | 'man';
   skill_level: 'beginner' | 'improver' | 'intermediate' | 'advanced';
@@ -88,7 +100,11 @@ export type DiscoveryCard = {
     skill_level: string;
     bio: string;
     play_summary: string;
-    photo_urls: string[];
+    avatar_id: string;
+    avatar_url: string;
+    avatar_label: string;
+    racquets: RacquetSummary[];
+    photo_urls?: string[];
     distance_miles: number;
     shared_availability: SlotLabel[];
     availability: SlotLabel[];
@@ -119,7 +135,11 @@ export type Match = {
   matched_at: string;
   has_instagram: boolean;
   revealed: boolean;
-  photo_urls: string[];
+  avatar_id?: string;
+  avatar_url?: string;
+  avatar_label?: string;
+  racquets?: RacquetSummary[];
+  photo_urls?: string[];
   chat_state?: 'none' | 'requested' | 'active' | 'declined';
   chat_requested_by?: string;
 };

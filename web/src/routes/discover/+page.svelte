@@ -55,13 +55,13 @@ import Icon from '#lib/Icon.svelte';
     acting = targetID;
     error = '';
     try {
-      const result = await apiJSON<{ matched: boolean; match_id?: string }>('/api/v1/reactions', {
+      const result = await apiJSON<{ outcome: string; match_id?: string }>('/api/v1/reactions', {
         method: 'POST',
-        body: JSON.stringify({ target_id: targetID, action })
+        body: JSON.stringify({ target_id: targetID, action, source: 'discover' })
       });
       advance(targetID);
       confirmPass = null;
-      if (result.matched && result.match_id) {
+      if (result.outcome === 'matched' && result.match_id) {
         noteMatchCreated();
         showToast("It's a match!", { announce: false });
         await goto(`/matches/${result.match_id}/new`);
@@ -168,10 +168,10 @@ import Icon from '#lib/Icon.svelte';
         <div class="media-fallback" aria-hidden="true">
           <span>{initials(card.player.display_name)}</span>
         </div>
-        {#if card.player.photo_urls.length}
+        {#if card.player.avatar_url || card.player.photo_urls?.length}
           <img
-            src={card.player.photo_urls[0]}
-            alt={`${card.player.display_name}'s photo`}
+            src={card.player.avatar_url || card.player.photo_urls?.[0]}
+            alt={`${card.player.display_name}'s portrait`}
             loading="lazy"
             decoding="async"
             width={1600}

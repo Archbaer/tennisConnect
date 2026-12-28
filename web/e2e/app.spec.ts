@@ -41,7 +41,7 @@ test('discover shows a card and creates a mutual match', async ({ page }) => {
     route.fulfill({ json: { cards: [card], next_cursor: null } })
   );
   await page.route('**/api/v1/reactions', (route) =>
-    route.fulfill({ json: { matched: true, match_id: '22222222-2222-4222-8222-222222222222' } })
+    route.fulfill({ json: { outcome: 'matched', match_id: '22222222-2222-4222-8222-222222222222' } })
   );
   await page.route('**/api/v1/matches/22222222-2222-4222-8222-222222222222/reveal', (route) =>
     route.fulfill({ status: 204, body: '' })
