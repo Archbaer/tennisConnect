@@ -246,11 +246,9 @@ jobs:
                 -v ON_ERROR_STOP=1 -q -f "$file"
             done
           }
-          # Assert the exact table set, not a count. A count cannot fail for the
-          # reason this job exists: PostGIS installs plus two
-          # geometry_columns/geography_columns views, so a dropped migration can
-          # be masked by the extension's own objects and still clear a threshold
-          # (deleting 000005_locations.sql still yields 10 tables >= 10).
+          # Assert the exact table set, not a count. A count can be masked by
+          # extension objects/views or by a dropped migration leaving fewer
+          # tables than expected (for example deleting 000005_locations.sql).
           # A set derived at runtime from `grep CREATE TABLE` would shrink with
           # the deleted file and pass just as easily, so this list is hardcoded:
           # it must be updated deliberately when a migration adds a table.
@@ -261,8 +259,8 @@ jobs:
               -v ON_ERROR_STOP=1 -q \
               -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
             apply
-            # pg_tables holds real tables; information_schema.tables also counts
-            # the PostGIS views, which is why the two counts differ.
+            # pg_tables holds real tables (excluding views), so read the exact
+            # public table set instead of counting information_schema.tables.
             actual="$(psql --host=localhost --username=tennisconnect --dbname=tennisconnect_test \
               -v ON_ERROR_STOP=1 -tA \
               -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename" \

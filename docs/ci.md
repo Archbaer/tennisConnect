@@ -29,7 +29,7 @@ browser projects and browser crypto tests.
 | `image-arm64` | Builds the linux/arm64 container image on an ARM runner; on `main` pushes it also publishes GHCR tags `latest` + `sha-<short>`. |
 | `test-nodb` | Historical check name retained for branch protection. It now runs the complete Go suite against PostgreSQL; missing test DB fails instead of skipping. |
 | `web` | Production dependency audit, frontend type/Svelte checks, Vitest, static build, and Playwright desktop Chromium, desktop WebKit and mobile Chromium tests against the Go-served build (`WEB_DIR=web/build`) and real PostgreSQL/API (preset identity assets and persistence, Likes-you/reaction outcomes, reduced motion, focus, 320px, stale 409, offline, permission-denied, authorization, CSP, axe). |
-| `migrations` | Broken or non-repeatable SQL. Applies every `migrations/*.sql` in filename order to a freshly dropped schema, twice, and asserts the expected tables plus PostgreSQL exist. |
+| `migrations` | Broken or non-repeatable SQL. Applies every `migrations/*.sql` in filename order to a freshly dropped schema, twice, asserts the exact expected table set and prints installed PostgreSQL extensions. |
 | `security` | Reachable vulnerabilities in the module graph and standard library (`govulncheck`) and committed secrets (`gitleaks`). |
 
 `gitleaks` is **diff-scoped on pull requests** — it scans the commits the PR adds

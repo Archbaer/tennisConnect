@@ -1,10 +1,12 @@
 # Tennis Connect — V1 UX specification
 
-**Task:** plan.md Task 4 (design track). **Status:** structure, flows and accessibility approved. Visual direction superseded by `docs/design/court-side-theme.md` (Bootstrap + Court side).
+> **Historical artifact — superseded 2026-12-28.** This document records the original V1 mobile UX work before the clean profile-photo cutover. All profile-photo upload/moderation flows, `/api/v1/photos*` calls, photo grids and approval gates described below are **retired**. Current product: preset portraits and racquets, Club discovery cards, Likes you queue and server-authoritative reaction scenes. See [`README.md`](../../README.md), [`docs/api.md`](../api.md) and [`docs/design/final-ui.md`](../design/final-ui.md); do not implement from the historical photo sections.
+
+**Task:** plan.md Task 4 (design track). **Status:** historical; structure/flows retained for reference, visual direction superseded by `docs/design/final-ui.md`, product identity/reaction model superseded by the preset-avatar/racquets/Likes-you implementation.
 **Scope:** mobile web, 390 × 844 baseline (safe at 320 px reflow), UK English, adults only.
 **This is a design artifact.** It contains no code, no routes to build in this task, and no HTML.
-**Consumes:** auth + profile + photos contracts already implemented (Tasks 1–2, README).
-**Assumes:** Task 3 contract as planned, and Tasks 5, 6, 7 contracts listed in §8. Assumptions are flagged, not invented as fact.
+**Consumes:** historical auth + profile + photos contracts (photo API retired; see note above).
+**Assumes:** historical Task 3–7 contracts listed in §8; references to photos and photo approval are obsolete.
 **Repo note:** `.gitignore` ignores `*.md` except `README.md` and `docs/design/*.md`, so this file is trackable while other working notes stay local.
 
 ---

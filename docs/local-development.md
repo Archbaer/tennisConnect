@@ -84,7 +84,7 @@ docker compose up -d --force-recreate database
 docker compose exec -T database psql --single-transaction --set=ON_ERROR_STOP=1 -U tennisconnect -d tennisconnect -f /docker-entrypoint-initdb.d/000009_recovery_sessions.sql
 ```
 
-Apply every newer `migrations/*.sql` in filename order (including `000024_identity_and_racquets.sql`, which creates `avatars`, `racquets` and `profile_racquets` and backfills existing profiles to `portrait-01`). Append-only migrations must not be skipped.
+Apply every newer `migrations/*.sql` in filename order (including `000024_identity_and_racquets.sql`, which creates `avatars`, `racquets` and `profile_racquets` and backfills existing profiles to `portrait-01`). Append-only migrations must not be skipped. Profile-photo features were retired in `000024`; `000004_photos.sql` and `000011_photo_processing.sql` remain in the historical chain for rollback/local-upgrade safety while `/api/v1/photos*` intentionally returns 404 and legacy rows/files stay dormant pending explicit cleanup approval.
 
 Create local configuration once. Keep the generated keys stable: replacing them makes existing account lookups and encrypted data unreadable.
 
