@@ -53,5 +53,14 @@
   .racquet-row > label:first-child { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); flex: 1 1 10rem; }
   .racquet-row img { width: 2.2rem; height: 2.2rem; }
   .preferred { display: flex; align-items: center; gap: 0.3rem; min-height: var(--tap); }
+  .racquet-row input[type='checkbox'],
+  .preferred input[type='radio'] {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    min-height: 1.25rem;
+    padding: 0;
+    accent-color: var(--court-deep);
+  }
   input:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
 </style>
