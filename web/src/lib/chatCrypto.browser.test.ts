@@ -1,7 +1,6 @@
-// Real-crypto roundtrip tests. Run under Node's WebCrypto (invoked via
-// vitest config override in CI scripts) or a real browser. Skipped when
-// X25519/Ed25519 are unavailable (plain jsdom) — that gap is how the
-// direction-key and HKDF bugs shipped, so treat skips as visible signal.
+// @vitest-environment node
+// Real-crypto roundtrip tests under Node WebCrypto. Missing algorithms fail
+// assertions instead of silently returning a passing test.
 import { describe, expect, it } from 'vitest';
 import {
   buildUnlocked,
@@ -24,7 +23,7 @@ void isChatCryptoSupported;
 
 describe('chat crypto two-party roundtrip', () => {
   it('A seals, B opens; B seals, A opens (same match, both directions)', async () => {
-    if (!(await browserReady())) return;
+    expect(await browserReady()).toBe(true);
     const a = await buildUnlocked();
     const b = await buildUnlocked();
 
@@ -66,7 +65,7 @@ describe('chat crypto two-party roundtrip', () => {
   });
 
   it('wrong match id cannot decrypt (context binding)', async () => {
-    if (!(await browserReady())) return;
+    expect(await browserReady()).toBe(true);
     const a = await buildUnlocked();
     const b = await buildUnlocked();
     const sealed = await sealMessage({

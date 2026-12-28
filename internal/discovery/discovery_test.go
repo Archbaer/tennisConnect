@@ -116,7 +116,7 @@ func defaultCandidate(name string) candidateFixture {
 	}
 }
 
-func mustExec(t *testing.T, query string, args ...any) {
+func mustExec(t testing.TB, query string, args ...any) {
 	t.Helper()
 	if _, err := testutil.DB.Exec(query, args...); err != nil {
 		t.Fatalf("exec fixture: %v", err)

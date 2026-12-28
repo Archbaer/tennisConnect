@@ -1,5 +1,6 @@
-// X3DH + Double Ratchet tests (issue #52). Runs under Node WebCrypto
-// (vitest --environment node) or a real browser; skipped under jsdom.
+// @vitest-environment node
+// X3DH + Double Ratchet tests (issue #52) under Node WebCrypto. Missing
+// algorithms fail assertions instead of silently returning.
 import { describe, expect, it } from 'vitest';
 
 import { b64decode, b64encode } from './chatCrypto';
@@ -80,7 +81,7 @@ async function established() {
 
 describe('hkdf vectors', () => {
   it('matches RFC 5869 test case 1', async () => {
-    if (!(await ready())) return;
+    expect(await ready()).toBe(true);
     const ikm = new Uint8Array(22).fill(0x0b);
     const salt = Uint8Array.from({ length: 13 }, (_, i) => i);
     const info = [...Array(10).keys()].map((i) => i + 0xf0);
@@ -96,7 +97,7 @@ describe('hkdf vectors', () => {
 
 describe('x3dh + ratchet', () => {
   it('establishes identical secrets and exchanges both directions', async () => {
-    if (!(await ready())) return;
+    expect(await ready()).toBe(true);
     const { a, b, init, resp } = await established();
     expect(init.sharedSecretHex).toBe(resp.sharedSecretHex);
     expect(init.header.opkId).toBe(0);
@@ -117,7 +118,7 @@ describe('x3dh + ratchet', () => {
   });
 
   it('compromise simulation: identity-only cannot decrypt past messages', async () => {
-    if (!(await ready())) return;
+    expect(await ready()).toBe(true);
     const { a, b, init, resp } = await established();
     const aState = init.state;
     const bState = resp.state;
@@ -154,7 +155,7 @@ describe('x3dh + ratchet', () => {
   });
 
   it('out-of-order within skipped bound decrypts', async () => {
-    if (!(await ready())) return;
+    expect(await ready()).toBe(true);
     const { init, resp } = await established();
     const aState = init.state;
     const bState = resp.state;
@@ -170,7 +171,7 @@ void b64decode;
 
 describe('server-id one-time prekey mapping (#52 regression)', () => {
   it('responder resolves OPK private key by server id, not local index', async () => {
-    if (!(await ready())) return;
+    expect(await ready()).toBe(true);
     const a = await party('user-a');
     const b = await party('user-b');
     const gen = await generateBundle({
@@ -215,7 +216,7 @@ describe('server-id one-time prekey mapping (#52 regression)', () => {
 
 describe('skip bounds (#66)', () => {
   it('rejects absurd message-number jumps instead of looping', async () => {
-    if (!(await ready())) return;
+    expect(await ready()).toBe(true);
     const { init, resp } = await established();
     const aState = init.state;
     const bState = resp.state;

@@ -12,6 +12,12 @@ func TestMain(m *testing.M) {
 	RunTestMain(m)
 }
 
+func TestDatabaseURLRequired(t *testing.T) {
+	if _, err := testDatabaseURL(""); err == nil {
+		t.Fatal("empty TEST_DATABASE_URL must fail instead of skipping tests")
+	}
+}
+
 func TestDatabaseURLGuardRequiresExactTestDatabase(t *testing.T) {
 	for _, test := range []struct {
 		name string

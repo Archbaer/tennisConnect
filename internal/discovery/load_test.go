@@ -18,27 +18,26 @@ import (
 
 const loadSeedSQL = `email_encrypted = '\x73656564'`
 
-func loadSeedEnabled(t *testing.T) (int, bool) {
-	t.Helper()
+func loadSeedSeconds(tb testing.TB) int {
+	tb.Helper()
 	if os.Getenv("DISCOVERY_LOAD") != "1" {
-		t.Log("DISCOVERY_LOAD=1 not set; skipping the bounded load gate")
-		return 0, false
+		tb.Fatal("benchmark requires DISCOVERY_LOAD=1; explicit benchmark invocation is required")
 	}
 	if testutil.DB == nil {
-		t.Fatal("DISCOVERY_LOAD=1 requires TEST_DATABASE_URL")
+		tb.Fatal("DISCOVERY_LOAD=1 requires TEST_DATABASE_URL")
 	}
 	seconds := 60
 	if raw := os.Getenv("DISCOVERY_LOAD_SECONDS"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 1 || value > 3600 {
-			t.Fatalf("DISCOVERY_LOAD_SECONDS must be 1..3600, got %q", raw)
+			tb.Fatalf("DISCOVERY_LOAD_SECONDS must be 1..3600, got %q", raw)
 		}
 		seconds = value
 	}
-	return seconds, true
+	return seconds
 }
 
-func seedLoadData(t *testing.T) string {
+func seedLoadData(t testing.TB) string {
 	t.Helper()
 	cleanupLoadData(t)
 	t.Cleanup(func() { cleanupLoadData(t) })
@@ -119,7 +118,7 @@ func seedLoadData(t *testing.T) string {
 	return viewerID
 }
 
-func cleanupLoadData(t *testing.T) {
+func cleanupLoadData(t testing.TB) {
 	t.Helper()
 	if testutil.DB == nil {
 		return
@@ -132,7 +131,7 @@ func cleanupLoadData(t *testing.T) {
 	}
 }
 
-func explainCandidateQuery(t *testing.T, viewerID string) string {
+func explainCandidateQuery(t testing.TB, viewerID string) string {
 	t.Helper()
 	rows, err := testutil.DB.Query("EXPLAIN (ANALYZE, BUFFERS) "+candidateQuery,
 		viewerID, float64(10)*metresPerMile, nil, nil, 21, nil, latDeltaDegrees(10))
@@ -155,7 +154,7 @@ func explainCandidateQuery(t *testing.T, viewerID string) string {
 	return plan.String()
 }
 
-func soakDiscovery(t *testing.T, service *Service, viewerID string, seconds int) {
+func soakDiscovery(t testing.TB, service *Service, viewerID string, seconds int) {
 	t.Helper()
 	total := seconds * 50
 	latencies := make([]time.Duration, total)
@@ -195,17 +194,17 @@ func soakDiscovery(t *testing.T, service *Service, viewerID string, seconds int)
 	}
 }
 
-func TestDiscoveryLoadGate(t *testing.T) {
-	seconds, enabled := loadSeedEnabled(t)
-	if !enabled {
-		t.Skip("set DISCOVERY_LOAD=1 to run the bounded discovery load gate")
-	}
-	viewerID := seedLoadData(t)
-	t.Cleanup(func() { cleanupLoadData(t) })
+func BenchmarkDiscoveryLoadGate(b *testing.B) {
+	seconds := loadSeedSeconds(b)
+	viewerID := seedLoadData(b)
+	b.Cleanup(func() { cleanupLoadData(b) })
 
-	plan := explainCandidateQuery(t, viewerID)
-	t.Logf("candidate plan:\n%s", plan)
+	plan := explainCandidateQuery(b, viewerID)
+	b.Logf("candidate plan:\n%s", plan)
 
 	service := &Service{DB: testutil.DB, Presigner: newFakePresigner()}
-	soakDiscovery(t, service, viewerID, seconds)
+	b.ResetTimer()
+	for range b.N {
+		soakDiscovery(b, service, viewerID, seconds)
+	}
 }

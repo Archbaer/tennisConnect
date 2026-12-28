@@ -1,8 +1,8 @@
+// @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   b64decode,
   b64encode,
-  isChatCryptoSupported,
   padEnvelope,
   unpadEnvelope,
   verifyFranking
@@ -41,21 +41,13 @@ describe('padding', () => {
 
 describe('franking verification', () => {
   it('verifies a signature over the ciphertext and rejects tampering', async () => {
-    if (!isChatCryptoSupported()) return;
-    let supported = true;
-    try {
-      await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
-      await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
-    } catch {
-      supported = false;
-    }
-    if (!supported) return;
+    expect(globalThis.crypto?.subtle).toBeTruthy();
+    await expect(crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])).resolves.toBeTruthy();
+    await expect(crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])).resolves.toBeTruthy();
 
-    const { createIdentity, sealMessage } = await import('./chatCrypto');
-    const created = await createIdentity('a calm blue river runs home');
-    const { unlockIdentity } = await import('./chatCrypto');
-    const unlocked = await unlockIdentity('a calm blue river runs home');
-    const partner = await createIdentity('another quiet safeword here');
+    const { buildUnlocked, sealMessage } = await import('./chatCrypto');
+    const unlocked = await buildUnlocked();
+    const partner = await buildUnlocked();
 
     const sealed = await sealMessage({
       unlocked,
@@ -67,7 +59,7 @@ describe('franking verification', () => {
     });
 
     const ok = await verifyFranking({
-      signingPublicKeyB64: created.identity.signingPublicKey,
+      signingPublicKeyB64: unlocked.identity.signingPublicKey,
       matchId: 'match-1',
       senderId: 'user-a',
       seq: 0,
@@ -78,7 +70,7 @@ describe('franking verification', () => {
     expect(ok).toBe(true);
 
     const tampered = await verifyFranking({
-      signingPublicKeyB64: created.identity.signingPublicKey,
+      signingPublicKeyB64: unlocked.identity.signingPublicKey,
       matchId: 'match-1',
       senderId: 'user-a',
       seq: 0,
