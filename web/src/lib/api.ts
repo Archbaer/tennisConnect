@@ -55,14 +55,6 @@ export async function apiJSON<T>(path: string, init: RequestInit = {}): Promise<
 
 export type Availability = { weekday: number; start: string; end: string };
 
-export type RacquetSummary = {
-  id: string;
-  brand: string;
-  model: string;
-  icon_url: string;
-  preferred: boolean;
-};
-
 export type Profile = {
   avatar_id?: string;
   avatar_url?: string;
@@ -102,12 +94,32 @@ export type DiscoveryCard = {
     distance_miles: number;
     shared_availability: SlotLabel[];
     availability: SlotLabel[];
+    next_availability?: NextAvailability;
     competitiveness?: string;
     format?: string;
     reliability_played?: number;
     reliability_no_shows?: number;
   };
 };
+
+export type NextAvailability = { weekday: number; start: string; end: string; date: string };
+export type RacquetSummary = {
+  id: string;
+  brand: string;
+  model: string;
+  icon_url: string;
+  preferred: boolean;
+};
+
+export function nextAvailabilityLabel(next: NextAvailability | null | undefined, now = new Date()): string {
+  if (!next) return 'No shared play window yet';
+  const londonToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(now);
+  const target = new Date(`${next.date}T12:00:00Z`);
+  const today = new Date(`${londonToday}T12:00:00Z`);
+  const days = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+  const day = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : weekdayLabel(next.weekday);
+  return `${day} · ${next.start}–${next.end}`;
+}
 
 export type SlotLabel = {
   weekday: number;
@@ -121,6 +133,8 @@ export type DiscoveryDetail = {
     availability: Availability[];
   };
 };
+
+export type ReactionOutcome = 'liked' | 'matched' | 'passed' | 'missed_like';
 
 export type Match = {
   match_id: string;
