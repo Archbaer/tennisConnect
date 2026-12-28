@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nightly single-host backup (spec 005): pg_dump + photo volume tarball into
+# Nightly single-host backup (spec 005): pg_dump + private evidence volume tarball into
 # ./backups, 14-day local retention. Copy ./backups off-box (e.g. Oracle
 # Object Storage free tier) — local copies alone do not survive host loss.
 # Cron example: 17 3 * * * /opt/tennis-connect/scripts/backup.sh >> /var/log/tc-backup.log 2>&1

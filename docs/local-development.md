@@ -9,14 +9,13 @@ Contributor setup, migrations and local provider configuration.
 - `internal/config` — environment configuration and validation.
 - `internal/httpapi` — JSON, error, origin and cache helpers.
 - `internal/auth` — magic links, sessions, rate limits, Resend sender.
-- `internal/profile` — profile and availability.
-- `internal/photos` — validation, upload, processing, moderation state.
-- `internal/storage` — local photo files and HMAC-signed URLs.
-- `internal/moderation` — manual (reviewer-only) moderation verdicts.
+- `internal/profile` — profile, availability, avatar/racquet catalogues and selections.
+- `internal/evidence` — validation/re-encoding for private chat-abuse screenshots.
+- `internal/storage` — private evidence files and HMAC-signed reviewer URLs.
 - `internal/location` — Mapbox geocoding, home area and travel destination.
-- `internal/discovery` — eligibility, filters, whole-mile cards and signed photo URLs.
-- `internal/textguard` — contact-detail detection shared by profile and moderation.
-- `internal/saferead` — bounded reader shared by storage and moderation.
+- `internal/discovery` — eligibility, filters, whole-mile Club cards and Likes-you queue.
+- `internal/textguard` — contact-detail detection shared by profile and safety.
+- `internal/saferead` — bounded reader shared by storage and evidence.
 - `internal/testutil` — PostgreSQL test harness and fixtures.
 - `migrations/` — operational SQL migrations; `docs/design/` — design artifacts.
 
@@ -85,6 +84,8 @@ docker compose up -d --force-recreate database
 docker compose exec -T database psql --single-transaction --set=ON_ERROR_STOP=1 -U tennisconnect -d tennisconnect -f /docker-entrypoint-initdb.d/000009_recovery_sessions.sql
 ```
 
+Apply every newer `migrations/*.sql` in filename order (including `000024_identity_and_racquets.sql`, which creates `avatars`, `racquets` and `profile_racquets` and backfills existing profiles to `portrait-01`). Append-only migrations must not be skipped.
+
 Create local configuration once. Keep the generated keys stable: replacing them makes existing account lookups and encrypted data unreadable.
 
 ```sh
@@ -112,20 +113,23 @@ go run ./cmd/api
 ### Signed-in local fixture without cloud keys
 
 `scripts/dev-seed.sh` creates a complete Dev Player and Navya candidate in the
-local Docker database, plus a seven-day session. It refuses to run unless the
-local database has the current schema. It prints a browser cookie and a `curl`
-example; it never adds a server-side login bypass.
+local Docker database, plus a seven-day session. It seeds preset portraits,
+racquet selections and an incoming like from Navya so Likes you and both
+reaction queues have real data. It refuses to run unless the local database has
+the current schema. It prints a browser cookie and a `curl` example; it never
+adds a server-side login bypass.
 
 Use the printed cookie in the browser console, or run the analogous SQL only
-against the local `tennisconnect` database. Seeded photo rows have no files
-on local disk, so those thumbnails 404; uploads you make locally are stored
-under `PHOTO_DIR` (default `./data/photos`) and served signed.
+against the local `tennisconnect` database. Preset avatar and racquet assets are
+versioned static files under `web/static/avatars/` and `web/static/racquets/`.
 
 Mapbox geocoding is optional. Set `MAPBOX_ACCESS_TOKEN` to a Mapbox access token to enable area lookup. Without it the server starts normally and `PUT /api/v1/location` and `PUT /api/v1/location/travel` return 503; reads and discovery still serve previously stored areas. Area lookups send the typed area or the browser coordinates to Mapbox and request `permanent=true` results because the centroid and coarse label are stored. Selecting Mapbox as a subprocessor that receives exact coordinates at write time needs the vendor data-protection addendum and a card or enterprise contract for permanent geocoding before launch.
 
-Photo storage is a local directory (`PHOTO_DIR`, default `./data/photos`),
-always enabled. Set `RESEND_API_KEY` to send real email; without it the
-server boots and logs magic links (local/staging only).
+Private chat-abuse evidence is stored in a local directory (`PHOTO_DIR`, default
+`./data/photos`; the environment/config names are retained for deployment
+compatibility) and served only through short-lived HMAC-signed reviewer URLs.
+The directory is always enabled. Set `RESEND_API_KEY` to send real email;
+without it the server boots and logs magic links (local/staging only).
 
 Local credentials and insecure cookies are for the local Docker database and HTTP development only. Production requires TLS, secure cookies, secret-managed keys, and a production Resend sender. Trust proxy headers only behind a trusted proxy that appends the real client address.
 
@@ -151,5 +155,11 @@ npm run build      # writes web/build
 cd ..
 WEB_DIR=web/build go run ./cmd/api
 ```
+
+End-to-end tests build the static app and run Playwright against the Go server on
+`http://127.0.0.1:4173` with `WEB_DIR=web/build`, not Vite dev. They cover desktop
+Chromium, desktop WebKit and mobile Chromium projects. Install browsers once with
+`cd web && npx playwright install chromium webkit`, then run `npm run test:e2e`.
+The suite resets its own test database fixture before real-API specs.
 
 With `WEB_DIR` set, Go serves the built site at `/` and keeps `/api/`, `/auth/`, `/reviewer/verify` and `/healthz` untouched. Unknown API paths return 404, not the SPA. A missing `index.html` or an invalid directory fails startup. The app never stores tokens or other players' private data in browser storage.
