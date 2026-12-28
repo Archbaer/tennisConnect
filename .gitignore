@@ -22,6 +22,7 @@ web/e2e/.auth.json
 .specify/
 .opencode/
 .ignore
+.superpowers/
 specs/
 .deploy-state
 backups/
