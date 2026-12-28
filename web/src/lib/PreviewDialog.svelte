@@ -51,7 +51,7 @@ import Icon from '#lib/Icon.svelte';
     <div class="preview-photo">
       <div class="preview-fallback" aria-hidden="true">{initials}</div>
       {#if photoUrl}
-        <img src={photoUrl} alt={`${profile.display_name}'s photo`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
+        <img src={photoUrl} alt={`${profile.display_name}'s portrait`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
       {/if}
       {#if area}<span class="chip preview-chip">{area}</span>{/if}
     </div>
@@ -76,7 +76,7 @@ import Icon from '#lib/Icon.svelte';
       </div>
     </div>
   </article>
-  <p class="muted small mb-0">This is read-only. Other players see your approved photo, first name, age, level, play summary and coarse area.</p>
+  <p class="muted small mb-0">This is read-only. Other players see your portrait, first name, age, level, play summary and coarse area.</p>
 </dialog>
 
 <style>

@@ -1,7 +1,6 @@
 <script lang="ts">
-import Icon from '#lib/Icon.svelte';
   import { onMount } from 'svelte';
-  import { apiJSON, type Photo, type Profile, weekdayName } from '#lib/api';
+  import { apiJSON, type Profile, weekdayName } from '#lib/api';
   import { playWindows, type PlayWindow } from '#lib/dashboard';
   import AreaSheet from '#lib/AreaSheet.svelte';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
@@ -9,8 +8,6 @@ import Icon from '#lib/Icon.svelte';
   import PreviewDialog from '#lib/PreviewDialog.svelte';
 
   let profile: Profile | null = null;
-  let photos: Photo[] = [];
-  let photoUrls: Record<string, string> = {};
   let area = '';
   let loading = true;
   let error = '';
@@ -19,19 +16,13 @@ import Icon from '#lib/Icon.svelte';
 
   const segments = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-  let approved = 0;
-  let pendingPhotos = 0;
   let windows: { totalHours: number; windows: PlayWindow[] } = { totalHours: 0, windows: [] };
   let completed = 0;
   let completeness = 0;
 
-  $: mainPhoto = photos.find((photo) => photo.status === 'approved' && photoUrls[photo.photo_id]);
-  $: mainPhotoUrl = mainPhoto ? photoUrls[mainPhoto.photo_id] : '';
-  $: approved = photos.filter((photo) => photo.status === 'approved').length;
-  $: pendingPhotos = photos.filter((photo) => photo.status === 'pending').length;
   $: windows = playWindows(profile?.availability ?? []);
   $: checks = [
-    Boolean(approved),
+    Boolean(profile?.avatar_id),
     Boolean(profile?.bio.trim()),
     Boolean(profile?.availability.length),
     Boolean(area)
@@ -44,22 +35,6 @@ import Icon from '#lib/Icon.svelte';
       profile = await apiJSON<Profile>('/api/v1/profile');
     } catch (problem) {
       error = problem instanceof Error ? problem.message : 'Profile unavailable.';
-    }
-    try {
-      photos = (await apiJSON<{ photos: Photo[] }>('/api/v1/photos')).photos;
-      const urls: Record<string, string> = {};
-      for (const photo of photos) {
-        if (photo.status === 'rejected') continue;
-        try {
-          const url = await apiJSON<{ url: string }>(`/api/v1/photos/${photo.photo_id}/url`);
-          urls[photo.photo_id] = url.url;
-        } catch {
-          // A missing owner thumbnail is not a profile failure.
-        }
-      }
-      photoUrls = urls;
-    } catch {
-      photos = [];
     }
     try {
       area = (await apiJSON<{ area_label: string }>('/api/v1/location')).area_label;
@@ -121,9 +96,9 @@ import Icon from '#lib/Icon.svelte';
         <p class="kpi-delta">{profile.availability.length} saved windows</p>
       </article>
       <article class="kpi">
-        <h2 class="kpi-label">Photos approved</h2>
-        <p class="kpi-value">{approved}</p>
-        <p class="kpi-delta">{pendingPhotos} awaiting review</p>
+        <h2 class="kpi-label">Portrait</h2>
+        <p class="kpi-value">1</p>
+        <p class="kpi-delta">{profile.avatar_label || 'Preset identity'}</p>
       </article>
       <article class="kpi">
         <h2 class="kpi-label">Area</h2>
@@ -132,11 +107,8 @@ import Icon from '#lib/Icon.svelte';
       </article>
     </section>
 
-    {#if !approved}
-      <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2" role="status">
-        <span>You're not in Discover yet — one approved photo is needed.</span>
-        <a class="btn btn-sm btn-primary" href="/profile/photos">Review photos</a>
-      </div>
+    {#if !profile.avatar_id}
+      <div class="alert alert-warning" role="status">Choose a portrait before appearing in Discover.</div>
     {/if}
 
     <div class="profile-columns">
@@ -144,8 +116,8 @@ import Icon from '#lib/Icon.svelte';
         <article class="media-card">
           <div class="media-frame profile-photo">
             <div class="media-fallback" aria-hidden="true">{initials(profile.display_name)}</div>
-            {#if mainPhotoUrl}
-              <img src={mainPhotoUrl} alt={`${profile.display_name}'s main photo`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
+            {#if profile.avatar_url}
+              <img src={profile.avatar_url} alt={`${profile.display_name}'s portrait`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
             {/if}
             <span class="chip media-chip">{area || 'Area not set'}</span>
           </div>
@@ -167,31 +139,14 @@ import Icon from '#lib/Icon.svelte';
           </div>
         </article>
 
-        {#if photos.length}
-          <section class="sheet-card stack" aria-labelledby="profile-photos-title">
-            <div class="spread">
-              <h2 id="profile-photos-title" class="mb-0">Photos</h2>
-              <a href="/profile/photos">Manage</a>
-            </div>
-            <div class="photo-grid">
-              {#each photos as photo}
-                <div class="photo-slot">
-                  <div class="photo-placeholder" aria-hidden="true"><Icon name="image" /></div>
-                  {#if photoUrls[photo.photo_id]}
-                    <img
-                      src={photoUrls[photo.photo_id]}
-                      alt={`Photo ${photo.display_order}`}
-                      loading="lazy"
-                      decoding="async"
-                      width={800}
-                      height={600}
-                      onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
-                    />
-                  {/if}
-                  <span class="photo-status chip" class:success={photo.status === 'approved'} class:danger={photo.status === 'rejected'}>{photo.status === 'approved' ? 'Approved' : photo.status === 'rejected' ? 'Not accepted' : 'Pending'}</span>
-                </div>
+        {#if profile.racquets?.length}
+          <section class="sheet-card stack" aria-labelledby="profile-racquets-title">
+            <h2 id="profile-racquets-title" class="mb-0">Racquets</h2>
+            <ul class="plain-list">
+              {#each profile.racquets as racquet}
+                <li>{racquet.brand} {racquet.model}{racquet.preferred ? ' · preferred' : ''}</li>
               {/each}
-            </div>
+            </ul>
           </section>
         {/if}
       </div>
@@ -222,7 +177,7 @@ import Icon from '#lib/Icon.svelte';
     </div>
 
     <AreaSheet bind:this={areaSheet} onSaved={(label) => (area = label)} />
-    <PreviewDialog bind:this={preview} profile={profile} photoUrl={mainPhotoUrl} {area} />
+    <PreviewDialog bind:this={preview} profile={profile} photoUrl={profile.avatar_url ?? ''} {area} />
   {/if}
 </section>
 
@@ -258,16 +213,6 @@ import Icon from '#lib/Icon.svelte';
 
   .level {
     text-transform: capitalize;
-  }
-
-  .photo-status {
-    position: absolute;
-    left: 0.4rem;
-    bottom: 0.4rem;
-    min-height: 1.35rem;
-    padding: 0.05rem 0.4rem;
-    font-size: 0.62rem;
-    box-shadow: 0 2px 8px rgb(var(--rgb-shadow) / 12%), inset 0 1px 0 rgb(var(--rgb-white) / 40%);
   }
 
   .link-button {

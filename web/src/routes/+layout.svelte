@@ -75,7 +75,6 @@ import Icon from '#lib/Icon.svelte';
     if (/^\/matches\/[^/]+$/.test(path)) return 'Match';
     if (path === '/profile') return 'You';
     if (path === '/profile/edit') return 'Edit profile';
-    if (path === '/profile/photos') return 'Photos';
     if (path === '/profile/play-times') return 'Play times';
     if (path === '/settings') return 'Settings';
     if (path === '/account/recovery') return 'Recover your account';
