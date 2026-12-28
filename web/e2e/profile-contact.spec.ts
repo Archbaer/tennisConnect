@@ -1,6 +1,9 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 
 import { tokens } from './auth';
+import { resetDatabase } from './database';
+
+test.beforeEach(() => resetDatabase());
 
 async function useSession(context: BrowserContext) {
   await context.addCookies([

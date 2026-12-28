@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
+import { identityFields, matchFields } from './fixtures';
+
 test.use({ colorScheme: 'light' });
 
 const profile = {
@@ -13,6 +15,7 @@ const profile = {
   min_age: 18,
   max_age: 120,
   skill_tolerance: 1,
+  ...identityFields,
   availability: [
     { weekday: 2, start: '18:00', end: '21:00' },
     { weekday: 4, start: '18:00', end: '20:00' }
@@ -33,7 +36,7 @@ const matches = [
     matched_at: daysAgo(5),
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    ...matchFields
   },
   {
     match_id: '33333333-3333-4333-8333-333333333333',
@@ -42,7 +45,7 @@ const matches = [
     matched_at: daysAgo(40),
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    ...matchFields
   },
   {
     match_id: '55555555-5555-4555-8555-555555555555',
@@ -51,7 +54,7 @@ const matches = [
     matched_at: daysAgo(100),
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    ...matchFields
   }
 ];
 

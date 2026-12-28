@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { cardFields, identityFields, matchFields } from './fixtures';
+
 const profile = {
   display_name: 'E2E Player',
   gender: 'man',
@@ -10,6 +12,7 @@ const profile = {
   min_age: 18,
   max_age: 120,
   skill_tolerance: 1,
+  ...identityFields,
   availability: [
     { weekday: 2, start: '18:00', end: '21:00' },
     { weekday: 4, start: '18:00', end: '20:00' }
@@ -26,7 +29,7 @@ const matches = [
     matched_at: new Date(Date.now() - 54 * 60_000).toISOString(),
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    ...matchFields
   },
   {
     match_id: '33333333-3333-4333-8333-333333333333',
@@ -35,7 +38,7 @@ const matches = [
     matched_at: new Date(Date.now() - 86400000).toISOString(),
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    ...matchFields
   }
 ];
 
@@ -48,10 +51,36 @@ const card = {
     skill_level: 'intermediate',
     bio: 'Tuesday evening rallies.',
     play_summary: 'Tue, Thu evenings',
-    photo_urls: [],
+    ...cardFields,
     distance_miles: 3
   }
 };
+
+function catalogues(page: Page) {
+  return Promise.all([
+    page.route('**/api/v1/avatars', (route) =>
+      route.fulfill({
+        json: {
+          avatars: [{ id: 'portrait-01', url: '/avatars/portrait-01.svg', label: 'Green court portrait' }]
+        }
+      })
+    ),
+    page.route('**/api/v1/racquets', (route) =>
+      route.fulfill({
+        json: {
+          racquets: [
+            {
+              id: 'wilson-blade-98',
+              brand: 'Wilson',
+              model: 'Blade 98',
+              icon_url: '/racquets/wilson-blade-98.svg'
+            }
+          ]
+        }
+      })
+    )
+  ]);
+}
 
 async function mockSignedIn(page: Page) {
   await page.route('**/api/v1/auth/session', (route) => route.fulfill({ status: 204, body: '' }));
@@ -60,10 +89,13 @@ async function mockSignedIn(page: Page) {
   await page.route('**/api/v1/discovery?**', (route) =>
     route.fulfill({ json: { cards: [card], next_cursor: null } })
   );
-  await page.route('**/api/v1/photos', (route) => route.fulfill({ json: { photos: [] } }));
+  await page.route('**/api/v1/likes/incoming?**', (route) =>
+    route.fulfill({ json: { cards: [card], next_cursor: null, pending_count: 1 } })
+  );
   await page.route('**/api/v1/location', (route) =>
     route.fulfill({ json: { area_label: 'Battersea' } })
   );
+  await catalogues(page);
 }
 
 test('@mobile tab indicator moves between routes', async ({ page }) => {
@@ -205,9 +237,9 @@ test('toast confirms a saved profile', async ({ page }) => {
   await page.route('**/api/v1/profile', (route) =>
     route.request().method() === 'PUT' ? route.fulfill({ status: 204, body: '' }) : route.fulfill({ json: profile })
   );
-  await page.route('**/api/v1/photos', (route) => route.fulfill({ json: { photos: [] } }));
-  await page.route('**/api/v1/location', (route) =>
-    route.fulfill({ json: { area_label: 'Battersea' } })
+  await catalogues(page);
+  await page.route('**/api/v1/likes/incoming?**', (route) =>
+    route.fulfill({ json: { cards: [], next_cursor: null, pending_count: 0 } })
   );
   await page.goto('/profile/edit');
   await expect(page.getByRole('heading', { name: 'Edit profile' })).toBeVisible();

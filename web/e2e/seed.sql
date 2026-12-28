@@ -1,5 +1,7 @@
 BEGIN;
 
+SET LOCAL client_min_messages TO warning;
+
 TRUNCATE login_tokens, sessions, auth_rate_limits, reviewers, reviewer_login_tokens,
     reviewer_sessions, reviewer_rate_limits, safety_rate_limits, reports, report_events,
     appeals, users CASCADE;
@@ -14,10 +16,10 @@ VALUES
 UPDATE users SET banned_at = now() - interval '1 day', ban_category = 'harassment'
 WHERE id = '00000000-0000-4000-8000-000000000102';
 
-INSERT INTO profiles (user_id, display_name, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
+INSERT INTO profiles (user_id, display_name, avatar_id, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
 VALUES
-    ('00000000-0000-4000-8000-000000000101', 'E2E Player', 'man', 'intermediate', 'Test player.', 'all', 18, 120, 1),
-    ('00000000-0000-4000-8000-000000000103', 'Navya', 'woman', 'intermediate', 'Test candidate.', 'all', 18, 120, 1);
+    ('00000000-0000-4000-8000-000000000101', 'E2E Player', 'portrait-01', 'man', 'intermediate', 'Test player.', 'all', 18, 120, 1),
+    ('00000000-0000-4000-8000-000000000103', 'Navya', 'portrait-03', 'woman', 'intermediate', 'Test candidate.', 'all', 18, 120, 1);
 
 INSERT INTO availability (profile_id, weekday, start_time, end_time)
 VALUES
@@ -29,10 +31,11 @@ VALUES
     ('00000000-0000-4000-8000-000000000101', 51.46, -0.16, 'Battersea'),
     ('00000000-0000-4000-8000-000000000103', 51.47, -0.15, 'Battersea');
 
-INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
+INSERT INTO profile_racquets (profile_id, racquet_id, preferred, display_order)
 VALUES
-    ('00000000-0000-4000-8000-000000000101', 'e2e/player-1', 1, 'approved'),
-    ('00000000-0000-4000-8000-000000000103', 'e2e/candidate-1', 1, 'approved');
+    ('00000000-0000-4000-8000-000000000101', 'wilson-blade-98', true, 1),
+    ('00000000-0000-4000-8000-000000000101', 'babolat-pure-drive', false, 2),
+    ('00000000-0000-4000-8000-000000000103', 'yonex-ezone-98', true, 1);
 
 INSERT INTO sessions (token_hash, user_id, expires_at)
 VALUES
@@ -53,9 +56,9 @@ INSERT INTO users (id, email_encrypted, email_lookup_hmac, birth_date, email_ver
 VALUES
     ('00000000-0000-4000-8000-000000000104', decode('05', 'hex'), decode(repeat('a4', 32), 'hex'), '1993-04-04', now(), now());
 
-INSERT INTO profiles (user_id, display_name, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
+INSERT INTO profiles (user_id, display_name, avatar_id, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
 VALUES
-    ('00000000-0000-4000-8000-000000000104', 'Bea Opponent', 'woman', 'intermediate', 'Chat opponent.', 'all', 18, 120, 1);
+    ('00000000-0000-4000-8000-000000000104', 'Bea Opponent', 'portrait-02', 'woman', 'intermediate', 'Chat opponent.', 'all', 18, 120, 1);
 
 INSERT INTO availability (profile_id, weekday, start_time, end_time)
 VALUES
@@ -64,10 +67,6 @@ VALUES
 INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
 VALUES
     ('00000000-0000-4000-8000-000000000104', 51.48, -0.14, 'Battersea');
-
-INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-VALUES
-    ('00000000-0000-4000-8000-000000000104', 'e2e/opponent-1', 1, 'approved');
 
 -- Player (101) and opponent (104) are already matched for chat specs.
 INSERT INTO matches (id, user_low, user_high)
@@ -84,9 +83,9 @@ INSERT INTO users (id, email_encrypted, email_lookup_hmac, birth_date, email_ver
 VALUES
     ('00000000-0000-4000-8000-000000000105', decode('06', 'hex'), decode(repeat('a5', 32), 'hex'), '1994-05-05', now(), now());
 
-INSERT INTO profiles (user_id, display_name, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
+INSERT INTO profiles (user_id, display_name, avatar_id, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
 VALUES
-    ('00000000-0000-4000-8000-000000000105', 'Cleo Opponent', 'woman', 'intermediate', 'Second chat opponent.', 'all', 18, 120, 1);
+    ('00000000-0000-4000-8000-000000000105', 'Cleo Opponent', 'portrait-04', 'woman', 'intermediate', 'Second chat opponent.', 'all', 18, 120, 1);
 
 INSERT INTO availability (profile_id, weekday, start_time, end_time)
 VALUES
@@ -94,11 +93,7 @@ VALUES
 
 INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
 VALUES
-    ('00000000-0000-4000-8000-000000000105', 51.49, -0.13, 'Battersea');
-
-INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-VALUES
-    ('00000000-0000-4000-8000-000000000105', 'e2e/opponent-2', 1, 'approved');
+    ('00000000-0000-4000-8000-000000000105', 51.9, -0.13, 'Outside search radius');
 
 INSERT INTO sessions (token_hash, user_id, expires_at)
 VALUES
@@ -110,9 +105,9 @@ INSERT INTO users (id, email_encrypted, email_lookup_hmac, birth_date, email_ver
 VALUES
     ('00000000-0000-4000-8000-000000000106', decode('07', 'hex'), decode(repeat('a6', 32), 'hex'), '1995-06-06', now(), now());
 
-INSERT INTO profiles (user_id, display_name, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
+INSERT INTO profiles (user_id, display_name, avatar_id, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
 VALUES
-    ('00000000-0000-4000-8000-000000000106', 'Second Player', 'man', 'intermediate', 'Second chat player.', 'all', 18, 120, 1);
+    ('00000000-0000-4000-8000-000000000106', 'Second Player', 'portrait-05', 'man', 'intermediate', 'Second chat player.', 'all', 18, 120, 1);
 
 INSERT INTO availability (profile_id, weekday, start_time, end_time)
 VALUES
@@ -120,11 +115,7 @@ VALUES
 
 INSERT INTO locations (user_id, home_lat, home_lon, home_area_label)
 VALUES
-    ('00000000-0000-4000-8000-000000000106', 51.50, -0.12, 'Battersea');
-
-INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-VALUES
-    ('00000000-0000-4000-8000-000000000106', 'e2e/player-2', 1, 'approved');
+    ('00000000-0000-4000-8000-000000000106', 51.91, -0.12, 'Outside search radius');
 
 INSERT INTO sessions (token_hash, user_id, expires_at)
 VALUES
@@ -134,5 +125,10 @@ VALUES
 INSERT INTO matches (id, user_low, user_high)
 VALUES
     ('00000000-0000-4000-8000-000000000302', '00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-000000000106');
+
+-- Navya (103) has a pending incoming like toward the E2E player (101).
+INSERT INTO reactions (actor_id, target_id, action)
+VALUES
+    ('00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101', 'like');
 
 COMMIT;
