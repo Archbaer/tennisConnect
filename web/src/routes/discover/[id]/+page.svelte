@@ -8,12 +8,16 @@ import Icon from '#lib/Icon.svelte';
     distanceLabel,
     weekdayLabel,
     weekdayName,
-    type DiscoveryDetail
+    type DiscoveryDetail,
+    type ReactionOutcome
   } from '#lib/api';
   import { playWindows, type PlayWindow } from '#lib/dashboard';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
+  import { refreshPendingLikes } from '#lib/likesState';
   import { noteMatchCreated } from '#lib/matchState';
   import { online } from '#lib/offline';
+  import ReactionScene from '#lib/reaction/ReactionScene.svelte';
+  import { reactionPresentation } from '#lib/reactionOutcome';
   import SafetyDialog from '#lib/SafetyDialog.svelte';
   import { showToast } from '#lib/toasts';
 
@@ -26,6 +30,7 @@ import Icon from '#lib/Icon.svelte';
   let confirmPass = false;
   let windows: { totalHours: number; windows: PlayWindow[] } = { totalHours: 0, windows: [] };
   let safety: { openReport: () => Promise<void>; openBlock: () => Promise<void> };
+  let reactionScene: ReactionScene;
 
   const segments = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -46,6 +51,7 @@ import Icon from '#lib/Icon.svelte';
       detail = await apiJSON<DiscoveryDetail>(`/api/v1/discovery/${targetID}?radius=${radius}`);
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 404) {
+        detail = null;
         error = 'That player is no longer available.';
       } else {
         error = problem instanceof Error ? problem.message : 'That profile is unavailable.';
@@ -57,26 +63,40 @@ import Icon from '#lib/Icon.svelte';
 
   async function react(action: 'like' | 'pass') {
     if (!detail) return;
+    const target = detail.player.player_id;
     acting = true;
     error = '';
     try {
-      const result = await apiJSON<{ outcome: string; match_id?: string }>('/api/v1/reactions', {
-        method: 'POST',
-        body: JSON.stringify({ target_id: detail.player.player_id, action, source: 'discover' })
-      });
-      if (result.outcome === 'matched' && result.match_id) {
-        noteMatchCreated();
-        showToast("It's a match!", { announce: false });
-        await goto(`/matches/${result.match_id}/new`);
+      const result = await apiJSON<{ outcome: ReactionOutcome; match_id?: string }>(
+        '/api/v1/reactions',
+        {
+          method: 'POST',
+          body: JSON.stringify({ target_id: target, action, source: 'discover' })
+        }
+      );
+      if (result.outcome === 'matched') noteMatchCreated();
+      await refreshPendingLikes();
+      const presentation = reactionPresentation(result.outcome, 'discover');
+      if (presentation) {
+        await reactionScene.play(presentation);
       } else {
         showToast(action === 'like' ? 'Match request sent.' : 'Pass saved.');
-        await goto('/discover');
       }
+      await goto('/discover');
     } catch (problem) {
+      if (problem instanceof ApiError && (problem.status === 404 || problem.status === 409 || problem.status === 410)) {
+        await load();
+      }
+      await refreshPendingLikes();
       error = problem instanceof Error ? problem.message : 'That reaction did not save.';
     } finally {
       acting = false;
     }
+  }
+
+  async function leaveAfterSafety() {
+    await refreshPendingLikes();
+    await goto('/discover');
   }
 
   async function openSafety(mode: 'report' | 'block') {
@@ -224,10 +244,11 @@ import Icon from '#lib/Icon.svelte';
       bind:this={safety}
       targetId={detail.player.player_id}
       targetName={detail.player.display_name}
-      onBlocked={() => goto('/discover')}
-      onReported={() => goto('/discover')}
+      onBlocked={() => void leaveAfterSafety()}
+      onReported={() => void leaveAfterSafety()}
     />
   {/if}
+  <ReactionScene bind:this={reactionScene} />
 </section>
 
 <style>

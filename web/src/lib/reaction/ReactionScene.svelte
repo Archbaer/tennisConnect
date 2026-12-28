@@ -25,8 +25,10 @@
       });
     }
     playing = false;
+    await tick();
     void dialog.offsetWidth;
     playing = true;
+    await tick();
     const animations = dialog.getAnimations({ subtree: true });
     if (animations.length === 0) {
       await new Promise((resolve) => setTimeout(resolve, 650));
@@ -45,7 +47,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="reaction-layer" data-tone={tone} aria-labelledby="reaction-title">
+<dialog bind:this={dialog} class="reaction-layer" class:playing={playing} data-tone={tone} aria-labelledby="reaction-title" oncancel={(event) => event.preventDefault()}>
   <div class="reaction-scene">
     <div class="scene-heading"><div class="result-symbol" aria-hidden="true">{tone === 'like' ? '✓' : '×'}</div><h2 id="reaction-title">{heading}</h2></div>
     <svg class="court" viewBox="0 0 500 620" aria-hidden="true">
