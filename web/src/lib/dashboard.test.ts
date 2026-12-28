@@ -21,7 +21,8 @@ function match(id: string, name: string, date: string): Match {
     matched_at: date,
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    avatar_id: 'portrait-01',
+    avatar_url: '/avatars/portrait-01.svg'
   };
 }
 

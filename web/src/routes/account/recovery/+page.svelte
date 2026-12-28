@@ -67,7 +67,7 @@
       </div>
     </header>
     <p class="muted mb-0">
-      It will be deleted on {formatDate(recoverUntil)}. Recovering restores your profile, photos,
+      It will be deleted on {formatDate(recoverUntil)}. Recovering restores your profile,
       play times and matches. Nothing is visible to other players in the meantime.
     </p>
     <div class="sheet-card stack">

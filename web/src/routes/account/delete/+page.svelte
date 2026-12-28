@@ -66,7 +66,7 @@
     </header>
     <div class="sheet-card stack">
       <p>
-        Your profile, photos, matches and likes are hidden immediately. You have 30 days to recover by
+        Your profile, matches and likes are hidden immediately. You have 30 days to recover by
         signing in again. After 30 days the account is deleted.
       </p>
       <p class="muted mb-0">

@@ -346,7 +346,7 @@ import Icon from '#lib/Icon.svelte';
                 <td data-label="ID"><span class="mono">{match.id}</span></td>
                 <td data-label="Opponent">
                   <span class="opponent">
-                    <Avatar name={match.opponent} src={match.photoUrl ?? ''} size="xs" decorative />
+                    <Avatar name={match.opponent} src={match.avatarUrl ?? ''} size="xs" decorative />
                     {match.opponent}
                   </span>
                 </td>

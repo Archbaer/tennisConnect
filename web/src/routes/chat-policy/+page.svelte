@@ -34,7 +34,7 @@
     <p>
       Messages are end-to-end encrypted on your device. Tennis Connect servers relay and briefly store
       only ciphertext envelopes and signatures; we cannot read your messages, and we do not moderate chat
-      content automatically the way we screen bios and photos.
+      content automatically the way we screen bios and profile contact details.
     </p>
 
     <h2>What the server still sees</h2>
@@ -55,7 +55,7 @@
 
     <h2>Contact details</h2>
     <p>
-      The ban on phone numbers, emails and social handles in <strong>profiles and photos still applies
+      The ban on phone numbers, emails and social handles in <strong>profiles still applies
       everywhere</strong>. Inside chat, sharing contact details is your own responsibility and outside
       that protection — please think before you share.
     </p>

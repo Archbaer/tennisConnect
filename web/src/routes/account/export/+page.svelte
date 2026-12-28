@@ -14,9 +14,9 @@
     </div>
   </header>
   <div class="sheet-card stack">
-    <p class="mb-0">Includes your profile, play times, photo list, likes, matches and reports you made.</p>
+    <p class="mb-0">Includes your profile, play times, portrait and racquet selections, likes, matches and reports you made.</p>
     <p class="muted mb-0">
-      Excludes e-mail, date of birth, coordinates, other players' Instagram handles, signed photo
+      Excludes e-mail, date of birth, coordinates, other players' Instagram handles, signed evidence
       URLs and reports other people made.
     </p>
     <a

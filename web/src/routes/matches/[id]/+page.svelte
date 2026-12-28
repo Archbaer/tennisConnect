@@ -138,7 +138,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
 
     <header class="page-head">
       <div class="match-head">
-        <Avatar name={match.display_name} src={match.avatar_url ?? match.photo_urls?.[0] ?? ''} size="md" decorative />
+        <Avatar name={match.display_name} src={match.avatar_url ?? ''} size="md" decorative />
         <div>
           <p class="kicker">Mutual match</p>
           <h1 class="mb-1">{match.display_name}</h1>
@@ -172,9 +172,9 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
     </section>
 
     {#if match.avatar_url}
-      <div class="photo-grid">
+      <div class="portrait-grid">
         <img
-          class="photo"
+          class="portrait"
           src={match.avatar_url}
           alt={`${match.display_name}'s portrait`}
           loading="lazy"
@@ -269,7 +269,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
 
     <div class="sheet-card stack">
       <h2>Safety</h2>
-      <p class="muted">Blocking closes the match for both of you and stops new photo and handle access.</p>
+      <p class="muted">Blocking closes the match for both of you and stops new messages and handle access.</p>
       <div class="d-flex flex-wrap gap-2">
         <button class="btn btn-outline-secondary" onclick={() => openSafety('report')}>
           <Icon name="flag" /> Report {match.display_name}

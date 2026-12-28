@@ -63,7 +63,7 @@
       </div>
     {:else if variant === 'discover'}
       <div class="sk-panel sk-media">
-        <span class="skeleton sk-photo"></span>
+        <span class="skeleton sk-portrait"></span>
         <div class="sk-body">
           <span class="skeleton sk-line title"></span>
           <span class="skeleton sk-line medium"></span>
@@ -76,7 +76,7 @@
       </div>
     {:else if variant === 'player'}
       <div class="sk-panel sk-media">
-        <span class="skeleton sk-photo"></span>
+        <span class="skeleton sk-portrait"></span>
         <div class="sk-body">
           <span class="skeleton sk-line title"></span>
           <span class="skeleton sk-line"></span>
@@ -126,7 +126,7 @@
       </div>
       <div class="sk-split">
         <div class="sk-panel sk-media">
-          <span class="skeleton sk-photo"></span>
+          <span class="skeleton sk-portrait"></span>
           <div class="sk-body">
             <span class="skeleton sk-line title"></span>
             <span class="skeleton sk-line"></span>
@@ -258,7 +258,7 @@
     overflow: hidden;
   }
 
-  .sk-photo {
+  .sk-portrait {
     display: block;
     width: 100%;
     aspect-ratio: 4 / 3;

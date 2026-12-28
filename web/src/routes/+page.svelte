@@ -58,8 +58,8 @@ import Icon from '#lib/Icon.svelte';
       <span class="chip optic mb-3"><Icon name="geo-alt" class="me-1" /> UK · Adults only</span>
       <h1>Find a real game,<br />not a group chat.</h1>
       <p class="lede">
-        Meet compatible adult tennis players near you. Every photo is checked before anyone sees it.
-        Your exact area never leaves the server.
+        Meet compatible adult tennis players near you. Choose a preset portrait and racquets, and
+        show real availability and session history. Your exact area never leaves the server.
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary btn-lg" href="#sign-in">
@@ -70,9 +70,9 @@ import Icon from '#lib/Icon.svelte';
 
       <section class="kpi-strip three landing-kpis" aria-label="Product facts">
         <article class="kpi">
-          <p class="kpi-label">Approved photo</p>
-          <p class="kpi-value">1</p>
-          <p class="kpi-delta">before you appear</p>
+          <p class="kpi-label">Preset portraits</p>
+          <p class="kpi-value">8</p>
+          <p class="kpi-delta">choose freely</p>
         </article>
         <article class="kpi">
           <p class="kpi-label">Distance buckets</p>
@@ -152,14 +152,14 @@ import Icon from '#lib/Icon.svelte';
     <h2 id="how-title">Quiet until it is mutual.</h2>
   </div>
   <div class="feature-grid">
-    <Disclosure class="feature-card" label="Photos checked first" icon="bi-shield-check">
-      <p class="muted mb-0">Moderation runs before visibility. Rejected and pending photos are never public.</p>
+    <Disclosure class="feature-card" label="Preset identity, real play" icon="bi-shield-check">
+      <p class="muted mb-0">Choose an illustrated portrait and racquets. Cards show stored tennis info and session history, with no photo upload.</p>
     </Disclosure>
     <Disclosure class="feature-card" label="Two yeses make a match" icon="bi-hand-thumbs-up">
       <p class="muted mb-0">A like is private. Instagram stays hidden until both people say yes.</p>
     </Disclosure>
     <Disclosure class="feature-card" label="Exit any time" icon="bi-slash-circle">
-      <p class="muted mb-0">Report or block. A block closes the match and stops new photo and handle access.</p>
+      <p class="muted mb-0">Report or block. A block closes the match and stops new messages and handle access.</p>
     </Disclosure>
   </div>
 </section>

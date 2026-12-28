@@ -90,7 +90,6 @@ export type DiscoveryCard = {
     avatar_url: string;
     avatar_label: string;
     racquets: RacquetSummary[];
-    photo_urls?: string[];
     distance_miles: number;
     shared_availability: SlotLabel[];
     availability: SlotLabel[];
@@ -147,7 +146,6 @@ export type Match = {
   avatar_url?: string;
   avatar_label?: string;
   racquets?: RacquetSummary[];
-  photo_urls?: string[];
   chat_state?: 'none' | 'requested' | 'active' | 'declined';
   chat_requested_by?: string;
 };
