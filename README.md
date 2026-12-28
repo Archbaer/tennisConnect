@@ -1,6 +1,6 @@
 # Tennis Connect
 
-Adult-only UK tennis matchmaking. Safety-first Go API, grid-snapped location discovery, local private photos, static SvelteKit client — deployed as a single-host stack (spec 005).
+Adult-only UK tennis matchmaking. Safety-first Go API, grid-snapped location discovery, preset illustrated identity, private chat-abuse evidence storage, static SvelteKit client — deployed as a single-host stack (spec 005).
 
 ## Stack
 
@@ -9,7 +9,7 @@ flowchart LR
   B[Player browser] --> W[SvelteKit static]
   W -->|same-origin cookies| A[Go 1.26 API]
   A --> PG[(PostgreSQL 18 alpine)]
-  A --> PH[Local photo volume<br/>HMAC-signed URLs]
+  A --> EV[Private evidence volume<br/>HMAC-signed URLs]
   A --> RS[Resend magic links]
   A --> MB[Mapbox area lookup<br/>optional]
   RV[Human reviewers] --> A
@@ -19,33 +19,35 @@ flowchart LR
 
 ## Core flows
 
-### Photo gate
+### Preset identity
 
 ```mermaid
 flowchart LR
-  U[Upload] --> P[Browser POST]
-  P --> V[Validate · strip EXIF · resize · thumbnail]
-  V --> Q[Pending — never auto-approved]
-  Q --> M{Reviewer}
-  M -->|approve| A[Approved]
-  M -->|reject| R[Rejected · deleted]
-  A --> D[Discovery eligible]
-  Q --> X2[Not visible while pending]
+  C[Avatar + racquet catalogues] --> S[Versioned static SVGs served by Go]
+  C --> P[Profile: one portrait + up to 3 racquets]
+  P --> D[Discovery eligible: profile + area]
 ```
 
-### Discovery to match
+Profiles no longer upload, moderate or display user photos. Every player chooses one of eight illustrated portraits and optional racquets; discovery needs a completed profile and coarse area only.
+
+### Discovery, Likes you and matches
 
 ```mermaid
 flowchart LR
-  E[Profile + area + approved photo] --> G[Snapped lat/lng radius<br/>bbox + haversine]
+  E[Profile + area + preset identity] --> G[Snapped lat/lng radius<br/>bbox + haversine]
   G --> F[Gender · age · skill · availability]
-  F --> C[Whole-mile cards]
-  C --> L[Like / pass]
-  L --> M{Mutual like}
-  M -->|yes| X[Match]
-  X --> I[Instagram only on explicit request]
-  M -->|no| C
+  F --> C[Whole-mile Club cards]
+  L[Incoming likes] --> Q[Likes you queue]
+  C --> R[Like / Pass]
+  Q --> R
+  R --> O{Server outcome}
+  O -->|liked/passed| A[Advance quietly or announced toast]
+  O -->|matched| M[Match scene + match]
+  O -->|missed_like| X[Missed match scene]
+  M --> I[Instagram only on explicit request]
 ```
+
+Both decks share server-authoritative reaction outcomes (`liked`, `matched`, `passed`, `missed_like`). Production animations run only for a match, a Discover hidden-like miss, or a successful pass in Likes you; ordinary outcomes advance quietly. Reduced-motion users get a static 650 ms result.
 
 ### Safety and account
 
@@ -58,7 +60,7 @@ flowchart LR
   B --> A[One 14-day appeal]
   DEL[Delete account] --> H[Hide + revoke sessions]
   H --> W[30-day recovery window]
-  W --> P[Purge rows · delete photo files]
+  W --> P[Purge rows · evidence cleanup tracked separately]
 ```
 
 ## Technical decisions
@@ -66,32 +68,35 @@ flowchart LR
 | Decision | Reason |
 | --- | --- |
 | Go stdlib `net/http`, pgx v5 | Small surface, explicit routing and SQL |
-| PostgreSQL (vanilla, no PostGIS) source of truth | Snapped lat/lng bbox + haversine, travel and filters run server-side |
+| PostgreSQL 18 + PostGIS source of truth | Snapped lat/lng bbox + haversine, travel and filters run server-side |
 | Whole-mile distance buckets | Prevents coordinate triangulation |
-| Local photo volume + HMAC-signed URLs | API serves bytes auth-gated; keys/paths never exposed |
-| Human reviewer moderation, fail-closed | Pending photos are invisible; no automated approval |
+| Preset avatar and racquet catalogues | Upload-free identity; trusted static SVG paths; no photo upload or approval gate |
+| Private evidence volume + HMAC-signed URLs | Chat-abuse screenshots only; validated and re-encoded; reviewer-only access; keys and paths never exposed |
+| Human reviewer safety queue, fail-closed | Reports and chat evidence are reviewed by people; provider failures never auto-approve or auto-ban |
 | Static SvelteKit + Bootstrap CSS served by Go | Same-origin cookies, no CORS layer, no CDN |
 | Separate reviewer identity + TOTP | No shared admin account; MFA on every review |
 | Rebase-only PRs, 8 required checks | Linear history, CI as the merge gate |
 
 ## Security invariants
 
-- E-mail, date of birth, exact coordinates and photo object keys never leave the server.
+- E-mail, date of birth, exact coordinates and private evidence object keys never leave the server.
+- Preset identity uses catalogue IDs only; asset URLs come from trusted server rows.
 - Instagram is disclosed only inside a live match, on explicit request.
-- Contact details in names, bios and photo OCR fail closed.
+- Contact details in names and bios fail closed; chat has a documented product waiver.
 - Banned accounts lose sessions, matches and discovery visibility; same e-mail cannot re-register.
-- Export is owner-scoped and excludes other players' private data.
+- Export is owner-scoped and excludes other players' private data and evidence object keys.
+- Likes you queue data is own-account only and `no-store`; Discover hides incoming-like existence before an action.
 - Private responses are `no-store`; cookies are `HttpOnly`, `SameSite`, `Secure` outside local HTTP.
 
 ## Status
 
 | Area | State |
 | --- | --- |
-| Backend | Shipped: auth, profiles, photos, location, discovery, matches, safety/account, E2E chat, sessions, digest, Web Push |
-| Frontend | Shipped: onboarding, discovery, matches + session booking, profile, safety, chat, account, reviewer console |
+| Backend | Shipped: auth, profiles with preset avatars/racquets, location, discovery, Likes you/reactions, matches, safety/account, evidence-only uploads, E2E chat, sessions, digest, Web Push |
+| Frontend | Shipped: onboarding, Club discovery cards, Likes you queue, accessible reaction scenes, matches + session booking, profile/settings, safety, chat, account, reviewer console |
 | Deployable image | Shipped: multi-stage distroless, non-root, container smoke test |
 | Production load and dense-city capacity | Unproven on production-like hardware |
-| iOS Safari / Android Chrome | Manual pass still open |
+| iOS Safari / Android Chrome | Automated desktop Chromium/WebKit and mobile Chromium pass in CI; manual device launch pass still open |
 | Backups / restore drill | Nightly backup script shipped; drill on the real VM still open |
 | CD | Shipped: green merges to `main` auto-deploy (GHCR + SSH); host provisioning pending |
 

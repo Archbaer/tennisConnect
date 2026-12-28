@@ -9,14 +9,17 @@ route or background action appears.
 - The Go API is the only authority for identity, eligibility, matching,
   moderation, bans, deletion and private-field disclosure.
 - PostgreSQL is the source of truth. Exact coordinates, e-mail addresses,
-  date of birth and photo object keys never leave the server.
+  date of birth and private evidence object keys never leave the server.
+  Preset avatar and racquet catalogues use trusted static SVG paths, never
+  client-supplied URLs.
 - Web Push endpoints are validated to known push-service hosts (https)
   before the server POSTs to them; payloads are generic text only.
   VAPID keys are stable secrets like the email keys.
-- Resend receives a magic-link recipient address at send time. Photos live on
-  the host's local disk volume and are served by the API via short-lived
-  HMAC-signed URLs; a human reviewer moderates every photo (no automated
-  provider). Mapbox receives the typed area at write time when configured.
+- Resend receives a magic-link recipient address at send time. Chat-abuse
+  evidence screenshots live on the host's private local disk volume and are
+  served only to reviewers through short-lived HMAC-signed URLs; no profile
+  photo upload or moderation flow remains. Mapbox receives the typed area at
+  write time when configured.
 - Reviewers are a separate identity in `reviewers`. They do not hold player
   profiles and cannot call player routes with a reviewer cookie.
 - The future frontend is untrusted for authorization. It may show or hide a
@@ -43,7 +46,8 @@ route or background action appears.
 | Route family | Anonymous | Player | Banned player | Reviewer without MFA | Reviewer with MFA |
 | --- | --- | --- | --- | --- | --- |
 | Auth link/verify | allowed | allowed | allowed | n/a | n/a |
-| Profile, photos, location, discovery, reactions, matches, blocks | 401 | own data | 403 | n/a | n/a |
+| Profile, catalogue, location, discovery, Likes you, reactions, matches, blocks | 401 | own data | 403 | n/a | n/a |
+| `POST /api/v1/safety/chat-evidence` | 401 | party-only, rate-limited | 403 | n/a | n/a |
 | `POST /api/v1/reports` | 401 | allowed, rate-limited | 403 | n/a | n/a |
 | `DELETE /api/v1/account`, `GET /api/v1/account/export` | 401 | own account | 403 | n/a | n/a |
 | `GET/POST /api/v1/account/appeal` | 401 | 404, no suspension | allowed, one 14-day appeal | n/a | n/a |
@@ -53,10 +57,29 @@ route or background action appears.
 ## Private fields
 
 Never return or log: e-mail, date of birth, exact coordinates, postcodes,
-Instagram handles outside a live match, raw object keys, provider credentials,
-TOTP secrets or codes, report details to a target, reporter identity to a
-reviewer, report counts, ban status of another player, or signed URLs after
-their five-minute lifetime.
+Instagram handles outside a live match, raw private-evidence object keys,
+provider credentials, TOTP secrets or codes, report details to a target,
+reporter identity to a reviewer, report counts, ban status of another player,
+or reviewer evidence URLs after their five-minute lifetime.
+
+## Likeness identity, Likes you and reactions
+
+- Profile writes require an explicit catalogue `avatar_id` and zero to three
+  unique, valid racquet IDs with at most one preferred selection; all changes
+  are atomic and invalid catalogue data writes nothing.
+- `GET /api/v1/likes/incoming` is owner-scoped, `Cache-Control: no-store`, and
+  includes only live, eligible incoming likes (no deleted, banned, blocked,
+  matched or already-reacted targets).
+- Discover never exposes hidden incoming-like existence before an action.
+  `missed_like` is returned only after a successful Discover pass; a
+  Likes-you pass returns `passed`, or 409 when the like is no longer pending.
+- Reaction outcomes and match creation are server-authoritative under the
+  existing pair lock and unique match constraint. Repeated reactions return 409.
+- A client shows a reaction scene only after successful persistence for
+  `matched`, Discover `missed_like`, or Likes-you `passed`; failures and stale
+  409/410 responses render no success scene and reload queue state.
+- Preset avatar and racquet catalogue rows point only to versioned static
+  assets served from the same origin; no user-controlled asset URL is accepted.
 
 ## Report and ban invariants
 
@@ -109,12 +132,12 @@ their five-minute lifetime.
   doc warns; backup export + `storage.persist()` mitigate identity loss, and
   sessions re-establish after recovery). Unsupported browsers fall back to socials.
 - **Contact ban waiver:** contact-detail screening does not apply inside chat
-  (product decision 2026-12-09); profile/photo/OCR screening is unchanged. The
-  versioned consent document (`chat-v1`, receipt required to enable/accept) states
-  this and the screenshot/strike consequences.
+  (product decision 2026-12-09); profile contact-detail screening is unchanged.
+  The versioned consent document (`chat-v1`, receipt required to enable/accept)
+  states this and the screenshot/strike consequences.
 - **Evidence & strikes:** `chat_abuse` reports require screenshot evidence
-  (validated/re-encoded like photos, private `evidence/` objects, reviewer-presigned
-  URLs only). Reviewer uphold: strike 1 sets `users.watchlisted_at` (visible to the
+  (validated/re-encoded private `evidence/` objects, reviewer-presigned URLs
+  only). Reviewer uphold: strike 1 sets `users.watchlisted_at` (visible to the
   holder via `/account/safety-notice` + banner); strike 2 bans **and** deletes the
   account, revokes sessions, purges identity keys/envelopes/franking, and records
   the fingerprint in `revoked_identity_fingerprints` (email HMAC already blocks
@@ -124,10 +147,13 @@ their five-minute lifetime.
 
 - Deletion is immediate hiding plus a 30-day recovery boundary. Sign-in within
   the window clears `deleted_at`; after it the hourly cleanup removes the row.
-- Cascades remove database rows. Orphaned photo files are removed with their
-  rows by the API; the nightly host backup is the only other copy.
-- Export is owner-only, repeatable-read, and excludes other players' private
-  data. It never contains e-mail, DOB, coordinates, object keys or signed URLs.
+- Cascades remove active account rows (profile, racquet selections, reactions,
+  matches, reports and chat identity). Private evidence objects and dormant
+  legacy profile-photo files require the separate durable deletion-queue
+  workstream; no legacy row or file is destroyed by this cutover without
+  explicit approval. Export is owner-only, repeatable-read, and excludes other
+  players' private data. It never contains e-mail, DOB, coordinates, evidence
+  object keys or signed evidence URLs.
 - Backups may retain deleted data for the provider's retention window. The
   documented launch requirement is a 30-day PITR policy.
 
@@ -146,9 +172,13 @@ their five-minute lifetime.
   paths stay 404 instead of returning `index.html`.
 - Authorization remains server-side. A hidden button is not a permission check;
   every mutation is re-authorized by the API.
-- Playwright covers mocked empty/loading states, offline handling, denied
-  location permission and real-API authorization flows plus serious/critical
-  axe checks. Mobile Safari and Android Chrome remain manual launch gates.
+- Playwright builds the static app and serves it through the Go API from
+  `WEB_DIR=web/build` on one origin, with desktop Chromium, desktop WebKit and
+  mobile Chromium projects against the real API and PostgreSQL. Coverage
+  includes preset identity persistence, catalogue assets, both reaction queues
+  and outcomes, reduced motion, keyboard/dialog focus, 320px layout, offline,
+  authorization, CSP and light/dark serious/critical axe checks. Real iOS Safari
+  and Android Chrome device passes remain manual launch gates.
 
 ## Deployment
 
@@ -156,14 +186,16 @@ their five-minute lifetime.
 - Secrets come from the host `.env` (chmod 600, never committed).
   `EMAIL_ENCRYPTION_KEY` and `EMAIL_HMAC_KEY` are stable; rotating them breaks
   account lookup and reviewer TOTP.
-- Photos sit on a private local volume, served only via short-lived signed
-  URLs. Postgres binds no host port (Compose network only).
-- No CD exists. `main` does not deploy.
+- Private chat-abuse evidence sits on a private local volume
+  (`PHOTO_DIR=/data/photos` kept for config compatibility), served only via
+  short-lived HMAC-signed reviewer URLs. Postgres binds no host port (Compose
+  network only). No CD exists. `main` does not deploy.
 
 ## Accepted risks
 
-- Signed URLs issued before a ban, block or deletion remain valid until their
-  five-minute expiry. Revocation would require a proxy or much shorter TTL.
+- Signed evidence URLs issued before a ban, block or deletion remain valid
+  until their five-minute expiry. Revocation would require a proxy or much
+  shorter TTL.
 - TOTP is the V1 reviewer second factor. Passkeys resist phishing better and are
   deferred until a reviewer UI exists.
 - The 72-hour review target is a due timestamp and queue sort, not an automatic
@@ -175,10 +207,10 @@ their five-minute lifetime.
 - CD is deferred; `main` deploys nothing automatically.
 - The static app uses SvelteKit build-time script hashes plus a Go
   `frame-ancestors 'none'` header. `style-src` keeps `'unsafe-inline'` because
-  Svelte emits inline style attributes. Photo URLs are same-origin, so no
-  external image source is needed.
-- Playwright covers Chromium only. iOS Safari and Android Chrome need a manual
-  accessibility and upload pass.
+  Svelte emits inline style attributes. Avatar, racquet and evidence URLs are
+  same-origin, so no external image source is needed.
+- Playwright covers desktop Chromium, desktop WebKit and mobile Chromium.
+  Real iOS Safari and Android Chrome device passes remain manual launch gates.
 
 ## Final verification, 2026-11-24
 

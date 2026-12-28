@@ -62,8 +62,8 @@ scripts/deploy.sh` on the host.
    Postgres entrypoint mount.)
 4. Smoke: `curl --fail https://<domain>/healthz` and `curl -o /dev/null -w
    '%{http_code}' https://<domain>/` (expect `ok`, `200`). Register a test
-   account and leave one photo upload `pending` until a reviewer approves
-   it — photos are reviewer-moderated only now (no Sightengine).
+   account, save a preset portrait and area, and confirm Discover shows a Club
+   card and Likes you opens without errors. No profile-photo approval step exists.
 
 ## Upgrades
 
@@ -76,8 +76,9 @@ scripts/deploy.sh` on the host.
 
 ## Backups and restore
 
-Nightly (host cron): `scripts/backup.sh` writes `pg_dump` + photo-volume
-tarball to `./backups/` (14-day local retention). **Copy `./backups`
+Nightly (host cron): `scripts/backup.sh` writes `pg_dump` + private
+evidence-volume tarball to `./backups/` (14-day local retention; the `photos`
+volume/file names are retained for compatibility). **Copy `./backups`
 off-box** (e.g. the Oracle Object Storage 20 GB always-free tier) — the VM
 is a single point of failure. Restore drill:
 
@@ -98,10 +99,13 @@ backup-script change.
 
 - Postgres tuned in `compose.prod.yaml`: `shared_buffers=32MB`,
   `max_connections=25`, `work_mem=4MB`. Go pool MaxOpen=5/MaxIdle=2.
-- Photos live in the `photos` volume (`PHOTO_DIR=/data/photos`), served by
-  the API at `GET /api/v1/photo-file` with HMAC-signed short-lived URLs.
-- Photo moderation is the human reviewer queue; pending photos are
-  invisible in discovery (fail-closed).
+- Private chat-abuse evidence lives in the `photos` volume
+  (`PHOTO_DIR=/data/photos`, legacy names retained), served only to reviewers
+  via the API at `GET /api/v1/photo-file` with HMAC-signed short-lived URLs.
+  Preset avatar/racquet SVGs ship inside the static build; there is no player
+  photo upload or approval gate.
+- Safety review is the human reviewer queue for reports and chat evidence;
+  failed evidence checks or reviewer operations fail closed.
 - Logs are structured JSON to stdout (`docker logs`). Never log e-mail,
   tokens, exact coordinates, report details, TOTP codes or credentials;
   the unset-Resend log mailer is the one deliberate exception and must not
@@ -114,17 +118,18 @@ on private responses. The static handler sets `nosniff`, `no-referrer`, a
 restrictive `Permissions-Policy`, and `Content-Security-Policy:
 frame-ancestors 'none'; base-uri 'none'`. SvelteKit adds a build-time
 hash-based CSP meta tag; `style-src` includes `'unsafe-inline'` for Svelte
-style attributes. Photo URLs are same-origin (`/api/v1/photo-file`), so no
-external image/connect source needs pinning. Add HSTS only after the
-production domain is stable; a preload mistake is hard to undo.
+style attributes. Evidence and preset asset URLs are same-origin
+(`/api/v1/photo-file`), so no external image/connect source needs pinning.
+Add HSTS only after the production domain is stable; a preload mistake is hard
+to undo.
 
 ## Launch gates still open
 
 - One-hour 50 RPS soak against the 1 GB budget (idle stack measured
   <600 MB in spec 005 verification; sustained load still unproven).
 - Restore drill above executed once on the real VM.
-- iOS Safari and Android Chrome manual pass (chat crypto especially);
-  CI coverage is Chromium + axe.
+- iOS Safari and Android Chrome manual pass (chat crypto especially); CI
+  covers desktop Chromium, desktop WebKit and mobile Chromium plus axe.
 - CD is live in-name only until the VM exists: set the `DEPLOY_*`
   secrets and the first green merge to `main` performs the first
   deploy (host must already have `.env`, Docker, and the synced files

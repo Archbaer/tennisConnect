@@ -16,8 +16,9 @@ therefore only makes sense on `pull_request`.
 
 ### Jobs in `CI`
 
-All jobs are required status checks on `main` (see ruleset below). Every job has
-`timeout-minutes: 10`; the whole workflow is designed to stay well under that.
+All jobs are required status checks on `main` (see ruleset below). Standard
+jobs use `timeout-minutes: 10`; the `web` job allows 20 minutes for three
+browser projects and browser crypto tests.
 
 | Job | What it catches |
 | --- | --- |
@@ -27,7 +28,7 @@ All jobs are required status checks on `main` (see ruleset below). Every job has
 | `Deploy` (separate workflow) | On CI success on `main` (or manual dispatch): SSH to the host and run `scripts/deploy.sh` (backup, pull, tracked migrations, smoke, rollback). Not a PR check. |
 | `image-arm64` | Builds the linux/arm64 container image on an ARM runner; on `main` pushes it also publishes GHCR tags `latest` + `sha-<short>`. |
 | `test-nodb` | Historical check name retained for branch protection. It now runs the complete Go suite against PostgreSQL; missing test DB fails instead of skipping. |
-| `web` | Production dependency audit, frontend type/Svelte checks, Vitest, static build, and Playwright desktop plus mobile-Chromium tests against the real Go API and PostgreSQL (offline, permission-denied, authorization, CSP, axe). |
+| `web` | Production dependency audit, frontend type/Svelte checks, Vitest, static build, and Playwright desktop Chromium, desktop WebKit and mobile Chromium tests against the Go-served build (`WEB_DIR=web/build`) and real PostgreSQL/API (preset identity assets and persistence, Likes-you/reaction outcomes, reduced motion, focus, 320px, stale 409, offline, permission-denied, authorization, CSP, axe). |
 | `migrations` | Broken or non-repeatable SQL. Applies every `migrations/*.sql` in filename order to a freshly dropped schema, twice, and asserts the expected tables plus PostgreSQL exist. |
 | `security` | Reachable vulnerabilities in the module graph and standard library (`govulncheck`) and committed secrets (`gitleaks`). |
 
@@ -114,7 +115,7 @@ TEST_DATABASE_URL='postgres://tennisconnect:local-development-only@localhost:543
 golangci-lint run --config .github/golangci.yml ./...
 gitleaks detect --source .                   # full history locally
 govulncheck ./...
-(cd web && npm ci && npm audit --omit=dev --audit-level=high && npm run check && npm run test && npm run build && npx playwright install chromium && npm run test:e2e)
+(cd web && npm ci && npm audit --omit=dev --audit-level=high && npm run check && npm run test && npm run build && npx playwright install chromium webkit && npm run test:e2e)
 ```
 
 `golangci-lint` must be v2 (the config uses the `version: "2"` schema). Always
