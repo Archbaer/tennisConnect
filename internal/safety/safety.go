@@ -18,9 +18,9 @@ import (
 	"unicode/utf8"
 
 	"tennisconnect/internal/auth"
+	"tennisconnect/internal/evidence"
 	"tennisconnect/internal/httpapi"
 	"tennisconnect/internal/observability"
-	"tennisconnect/internal/photos"
 )
 
 const (
@@ -492,7 +492,7 @@ func purgeChatForUser(ctx context.Context, tx *sql.Tx, userID string) error {
 	return nil
 }
 
-const maxEvidenceBytes = photos.MaxPhotoBytes
+const maxEvidenceBytes = evidence.MaxEvidenceBytes
 
 // UploadEvidence serves POST /api/v1/safety/chat-evidence (multipart
 // "evidence" image). Screenshots are validated/re-encoded like photos and
@@ -528,8 +528,8 @@ func (s *Service) UploadEvidence(w http.ResponseWriter, r *http.Request, userID 
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid evidence")
 		return
 	}
-	validated, err := photos.ValidateEvidenceImage(data, mediaType)
-	if errors.Is(err, photos.ErrImageBusy) {
+	validated, err := evidence.ValidateEvidenceImage(data, mediaType)
+	if errors.Is(err, evidence.ErrImageBusy) {
 		w.Header().Set("Retry-After", "1")
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -538,7 +538,7 @@ func (s *Service) UploadEvidence(w http.ResponseWriter, r *http.Request, userID 
 		// Declared type is the multipart part type, not the outer one:
 		// retry with the sniffed type from the bytes themselves.
 		detected := http.DetectContentType(data)
-		validated, err = photos.ValidateEvidenceImage(data, detected)
+		validated, err = evidence.ValidateEvidenceImage(data, detected)
 		if err != nil {
 			httpapi.WriteError(w, http.StatusBadRequest, "invalid evidence")
 			return

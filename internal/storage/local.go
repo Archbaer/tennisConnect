@@ -1,14 +1,11 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"image"
-	"image/jpeg"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,12 +14,17 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/image/draw"
-
 	"tennisconnect/internal/config"
+	"tennisconnect/internal/evidence"
 	"tennisconnect/internal/httpapi"
-	"tennisconnect/internal/photos"
 	"tennisconnect/internal/saferead"
+)
+
+var (
+	// ErrObjectMissing reports a stored evidence object absent from disk.
+	ErrObjectMissing = errors.New("stored object missing")
+	// ErrObjectTooLarge reports an object above the bounded evidence cap.
+	ErrObjectTooLarge = errors.New("stored object too large")
 )
 
 // Local stores photo objects on the local filesystem (single-host deploy).
@@ -113,14 +115,14 @@ func (s *Local) Get(_ context.Context, key string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, photos.ErrObjectMissing
+			return nil, ErrObjectMissing
 		}
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	data, err := saferead.ReadBounded(f, photos.MaxPhotoBytes)
+	data, err := saferead.ReadBounded(f, evidence.MaxEvidenceBytes)
 	if errors.Is(err, saferead.ErrTooLarge) {
-		return nil, photos.ErrObjectTooLarge
+		return nil, ErrObjectTooLarge
 	}
 	return data, err
 }
@@ -173,15 +175,9 @@ func (s *Local) ServeSigned(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, err := s.Get(r.Context(), key)
-	if errors.Is(err, photos.ErrObjectMissing) {
-		// Lazy thumbnail generation for photos stored before thumbs existed.
-		if gen, genErr := s.generateThumb(r.Context(), key); genErr == nil {
-			data = gen
-			err = nil
-		} else {
-			httpapi.WriteError(w, http.StatusNotFound, "photo not found")
-			return
-		}
+	if errors.Is(err, ErrObjectMissing) {
+		httpapi.WriteError(w, http.StatusNotFound, "evidence not found")
+		return
 	}
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -190,42 +186,4 @@ func (s *Local) ServeSigned(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data) //nolint:gosec // G705 false positive: bytes are a stored JPEG served as image/jpeg + nosniff
-}
-
-// generateThumb derives photos/{id}/thumb.jpg from its sanitized sibling
-// on first request (pre-thumbnail photos) and stores it for reuse.
-func (s *Local) generateThumb(ctx context.Context, key string) ([]byte, error) {
-	const suffix = "/thumb.jpg"
-	if !strings.HasSuffix(key, suffix) {
-		return nil, photos.ErrObjectMissing
-	}
-	orig, err := s.Get(ctx, strings.TrimSuffix(key, suffix)+"/sanitized.jpg")
-	if err != nil {
-		return nil, err
-	}
-	src, _, err := image.Decode(bytes.NewReader(orig))
-	if err != nil {
-		return nil, err
-	}
-	b := src.Bounds()
-	if b.Dx() <= 320 {
-		if err := s.Put(ctx, key, orig); err != nil {
-			return nil, err
-		}
-		return orig, nil
-	}
-	th := b.Dy() * 320 / b.Dx()
-	if th < 1 {
-		th = 1
-	}
-	small := image.NewRGBA(image.Rect(0, 0, 320, th))
-	draw.ApproxBiLinear.Scale(small, small.Bounds(), src, b, draw.Src, nil)
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 80}); err != nil {
-		return nil, err
-	}
-	if err := s.Put(ctx, key, buf.Bytes()); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
