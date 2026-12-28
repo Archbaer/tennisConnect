@@ -189,11 +189,12 @@ type exportAvailability struct {
 	End     string `json:"end"`
 }
 
-type exportPhoto struct {
-	PhotoID      string    `json:"photo_id"`
-	DisplayOrder int       `json:"display_order"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
+type exportRacquet struct {
+	ID        string `json:"id"`
+	Brand     string `json:"brand"`
+	Model     string `json:"model"`
+	IconURL   string `json:"icon_url"`
+	Preferred bool   `json:"preferred"`
 }
 
 type exportReaction struct {
@@ -234,18 +235,25 @@ func (s *Service) Export(w http.ResponseWriter, r *http.Request, userID string) 
 	}
 	var profile map[string]any
 	var displayName, gender, skill, bio, preference string
+	var avatarID, avatarURL, avatarLabel string
 	var ranking, instagram sql.NullString
 	var minAge, maxAge, tolerance int
 	err = tx.QueryRowContext(ctx, `
-		SELECT display_name, gender, skill_level, ranking, bio, gender_preference,
-			min_age, max_age, skill_tolerance, instagram_handle
-		FROM profiles WHERE user_id = $1`, userID).Scan(&displayName, &gender, &skill, &ranking,
-		&bio, &preference, &minAge, &maxAge, &tolerance, &instagram)
+		SELECT p.display_name, p.gender, p.skill_level, p.ranking, p.bio, p.gender_preference,
+			p.min_age, p.max_age, p.skill_tolerance, p.instagram_handle,
+			p.avatar_id, a.asset_path, a.label
+		FROM profiles p JOIN avatars a ON a.id = p.avatar_id
+		WHERE p.user_id = $1`, userID).Scan(&displayName, &gender, &skill, &ranking,
+		&bio, &preference, &minAge, &maxAge, &tolerance, &instagram,
+		&avatarID, &avatarURL, &avatarLabel)
 	if err == nil {
 		profile = map[string]any{
 			"display_name": displayName, "gender": gender, "skill_level": skill,
 			"bio": bio, "gender_preference": preference, "min_age": minAge,
 			"max_age": maxAge, "skill_tolerance": tolerance,
+		}
+		export["avatar"] = map[string]string{
+			"id": avatarID, "url": avatarURL, "label": avatarLabel,
 		}
 		if ranking.Valid {
 			profile["ranking"] = ranking.String
@@ -286,22 +294,23 @@ func (s *Service) Export(w http.ResponseWriter, r *http.Request, userID string) 
 	}
 	export["availability"] = availability
 
-	photos := make([]exportPhoto, 0)
+	racquets := make([]exportRacquet, 0)
 	rows, err = tx.QueryContext(ctx, `
-		SELECT id, display_order, moderation_status, created_at
-		FROM photos WHERE owner_id = $1 ORDER BY display_order`, userID)
+		SELECT r.id, r.brand, r.model, r.icon_path, pr.preferred
+		FROM profile_racquets pr JOIN racquets r ON r.id = pr.racquet_id
+		WHERE pr.profile_id = $1 ORDER BY pr.display_order`, userID)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
 	for rows.Next() {
-		var photo exportPhoto
-		if err := rows.Scan(&photo.PhotoID, &photo.DisplayOrder, &photo.Status, &photo.CreatedAt); err != nil {
+		var racquet exportRacquet
+		if err := rows.Scan(&racquet.ID, &racquet.Brand, &racquet.Model, &racquet.IconURL, &racquet.Preferred); err != nil {
 			_ = rows.Close()
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
-		photos = append(photos, photo)
+		racquets = append(racquets, racquet)
 	}
 	if err := rows.Close(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
@@ -311,7 +320,7 @@ func (s *Service) Export(w http.ResponseWriter, r *http.Request, userID string) 
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	export["photos"] = photos
+	export["racquets"] = racquets
 
 	reactions := make([]exportReaction, 0)
 	rows, err = tx.QueryContext(ctx, `

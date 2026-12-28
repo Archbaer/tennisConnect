@@ -8,6 +8,8 @@ import (
 
 func validProfileInput() profileInput {
 	return profileInput{
+		AvatarID:         "portrait-01",
+		Racquets:         []racquetSelection{},
 		DisplayName:      "Alex",
 		Gender:           "woman",
 		SkillLevel:       "intermediate",
@@ -40,6 +42,16 @@ func TestValidateProfileRejectsInvalidFields(t *testing.T) {
 		name   string
 		mutate func(*profileInput)
 	}{
+		{name: "empty avatar", mutate: func(p *profileInput) { p.AvatarID = "" }},
+		{name: "too many racquets", mutate: func(p *profileInput) {
+			p.Racquets = []racquetSelection{{RacquetID: "a"}, {RacquetID: "b"}, {RacquetID: "c"}, {RacquetID: "d"}}
+		}},
+		{name: "duplicate racquet", mutate: func(p *profileInput) {
+			p.Racquets = []racquetSelection{{RacquetID: "a"}, {RacquetID: "a"}}
+		}},
+		{name: "multiple preferred", mutate: func(p *profileInput) {
+			p.Racquets = []racquetSelection{{RacquetID: "a", Preferred: true}, {RacquetID: "b", Preferred: true}}
+		}},
 		{name: "empty name", mutate: func(p *profileInput) { p.DisplayName = " " }},
 		{name: "long name", mutate: func(p *profileInput) { p.DisplayName = strings.Repeat("a", 51) }},
 		{name: "name newline", mutate: func(p *profileInput) { p.DisplayName = "Alex\nSmith" }},
