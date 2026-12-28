@@ -63,7 +63,7 @@
       else heading?.focus({ preventScroll: true });
       if (!presentation) showToast(action === 'pass' ? 'Pass saved.' : 'Like saved.');
     } catch (problem) {
-      if (problem instanceof ApiError && (problem.status === 409 || problem.status === 404)) {
+      if (problem instanceof ApiError && (problem.status === 404 || problem.status === 409 || problem.status === 410)) {
         await load(true);
         await refreshPendingLikes();
       }
