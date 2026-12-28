@@ -74,6 +74,7 @@ func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *locati
 	mux.Handle("GET /api/v1/discovery", authSvc.RequireUser(discoverySvc.Get))
 	mux.Handle("GET /api/v1/discovery/{id}", authSvc.RequireUser(discoverySvc.Detail))
 	mux.Handle("POST /api/v1/reactions", authSvc.RequireUser(matchSvc.CreateReaction))
+	mux.Handle("GET /api/v1/likes/incoming", authSvc.RequireUser(discoverySvc.IncomingLikes))
 	mux.Handle("GET /api/v1/matches", authSvc.RequireUser(matchSvc.List))
 	mux.Handle("GET /api/v1/matches/{id}", authSvc.RequireUser(matchSvc.Detail))
 	mux.Handle("POST /api/v1/matches/{id}/reveal", authSvc.RequireUser(matchSvc.Reveal))
@@ -159,7 +160,7 @@ func Run() error {
 		AllowLoopback: !cfg.CookieSecure,
 	}
 	discoverySvc := &discovery.Service{DB: db}
-	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Presigner: photoStore,
+	matchSvc := &matches.Service{DB: db, AppBaseURL: cfg.AppBaseURL,
 		NotifyMatch: func(ctx context.Context, userID string) { pushSvc.NotifyKind(ctx, userID, "new_match") }}
 
 	mailer := auth.NewMailer(cfg.ResendAPIKey, cfg.EmailFrom)

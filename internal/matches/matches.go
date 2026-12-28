@@ -16,28 +16,17 @@ import (
 
 	"tennisconnect/internal/httpapi"
 	"tennisconnect/internal/observability"
-	photopkg "tennisconnect/internal/photos"
 )
 
-const (
-	requestBudget = 5 * time.Second
-	photoLimit    = 3
-	photoExpiry   = 5 * time.Minute
-)
+const requestBudget = 5 * time.Second
 
 // pgUniqueViolation is the SQLSTATE for a duplicate key.
 const pgUniqueViolation = "23505"
-
-// Presigner issues a short-lived URL for one approved photo object.
-type Presigner interface {
-	PresignGet(ctx context.Context, key string, duration time.Duration) (string, error)
-}
 
 // Service serves reaction, match and block endpoints.
 type Service struct {
 	DB         *sql.DB
 	AppBaseURL string
-	Presigner  Presigner
 	// NotifyMatch optionally fires after a new mutual match commits.
 	NotifyMatch func(ctx context.Context, userID string)
 }
@@ -45,11 +34,20 @@ type Service struct {
 type reactionInput struct {
 	TargetID string `json:"target_id"`
 	Action   string `json:"action"`
+	Source   string `json:"source"`
 }
 
 type reactionResponse struct {
-	Matched bool    `json:"matched"`
+	Outcome string  `json:"outcome"`
 	MatchID *string `json:"match_id,omitempty"`
+}
+
+type matchRacquetSummary struct {
+	ID        string `json:"id"`
+	Brand     string `json:"brand"`
+	Model     string `json:"model"`
+	IconURL   string `json:"icon_url"`
+	Preferred bool   `json:"preferred"`
 }
 
 type blockInput struct {
@@ -60,6 +58,9 @@ type matchRow struct {
 	MatchID      string
 	OtherID      string
 	DisplayName  string
+	AvatarID     string
+	AvatarURL    string
+	AvatarLabel  string
 	MatchedAt    time.Time
 	HasInstagram bool
 	Revealed     bool
@@ -68,15 +69,18 @@ type matchRow struct {
 }
 
 type matchListRow struct {
-	MatchID      string    `json:"match_id"`
-	PlayerID     string    `json:"player_id"`
-	DisplayName  string    `json:"display_name"`
-	MatchedAt    time.Time `json:"matched_at"`
-	HasInstagram bool      `json:"has_instagram"`
-	Revealed     bool      `json:"revealed"`
-	PhotoURLs    []string  `json:"photo_urls"`
-	ChatState    string    `json:"chat_state"`
-	ChatBy       *string   `json:"chat_requested_by,omitempty"`
+	MatchID      string                `json:"match_id"`
+	PlayerID     string                `json:"player_id"`
+	DisplayName  string                `json:"display_name"`
+	AvatarID     string                `json:"avatar_id"`
+	AvatarURL    string                `json:"avatar_url"`
+	AvatarLabel  string                `json:"avatar_label"`
+	Racquets     []matchRacquetSummary `json:"racquets"`
+	MatchedAt    time.Time             `json:"matched_at"`
+	HasInstagram bool                  `json:"has_instagram"`
+	Revealed     bool                  `json:"revealed"`
+	ChatState    string                `json:"chat_state"`
+	ChatBy       *string               `json:"chat_requested_by,omitempty"`
 }
 
 type matchListResponse struct {
@@ -84,15 +88,18 @@ type matchListResponse struct {
 }
 
 type matchDetailResponse struct {
-	MatchID      string    `json:"match_id"`
-	PlayerID     string    `json:"player_id"`
-	DisplayName  string    `json:"display_name"`
-	MatchedAt    time.Time `json:"matched_at"`
-	HasInstagram bool      `json:"has_instagram"`
-	Revealed     bool      `json:"revealed"`
-	PhotoURLs    []string  `json:"photo_urls"`
-	ChatState    string    `json:"chat_state"`
-	ChatBy       *string   `json:"chat_requested_by,omitempty"`
+	MatchID      string                `json:"match_id"`
+	PlayerID     string                `json:"player_id"`
+	DisplayName  string                `json:"display_name"`
+	AvatarID     string                `json:"avatar_id"`
+	AvatarURL    string                `json:"avatar_url"`
+	AvatarLabel  string                `json:"avatar_label"`
+	Racquets     []matchRacquetSummary `json:"racquets"`
+	MatchedAt    time.Time             `json:"matched_at"`
+	HasInstagram bool                  `json:"has_instagram"`
+	Revealed     bool                  `json:"revealed"`
+	ChatState    string                `json:"chat_state"`
+	ChatBy       *string               `json:"chat_requested_by,omitempty"`
 }
 
 type instagramResponse struct {
@@ -121,6 +128,10 @@ func (s *Service) CreateReaction(w http.ResponseWriter, r *http.Request, userID 
 	}
 	if input.Action != "like" && input.Action != "pass" {
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid action")
+		return
+	}
+	if input.Source != "discover" && input.Source != "likes" {
+		httpapi.WriteError(w, http.StatusBadRequest, "invalid source")
 		return
 	}
 
@@ -170,6 +181,20 @@ func (s *Service) CreateReaction(w http.ResponseWriter, r *http.Request, userID 
 		return
 	}
 
+	var incomingLike bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM reactions
+			WHERE actor_id = $1 AND target_id = $2 AND action = 'like'
+		)`, input.TargetID, userID).Scan(&incomingLike); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
+		return
+	}
+	if input.Source == "likes" && !incomingLike {
+		httpapi.WriteError(w, http.StatusConflict, "like no longer pending")
+		return
+	}
+
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO reactions (actor_id, target_id, action) VALUES ($1, $2, $3)`,
 		userID, input.TargetID, input.Action)
@@ -183,23 +208,26 @@ func (s *Service) CreateReaction(w http.ResponseWriter, r *http.Request, userID 
 		return
 	}
 
-	response := reactionResponse{}
+	response := reactionResponse{Outcome: "passed"}
 	if input.Action == "like" {
+		response.Outcome = "liked"
 		matchID, matched, err := createMatchIfReciprocal(ctx, tx, userID, input.TargetID)
 		if err != nil {
 			httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 			return
 		}
 		if matched {
-			response.Matched = true
+			response.Outcome = "matched"
 			response.MatchID = &matchID
 		}
+	} else if incomingLike && input.Source == "discover" {
+		response.Outcome = "missed_like"
 	}
 	if err := tx.Commit(); err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	if response.Matched && s.NotifyMatch != nil {
+	if response.Outcome == "matched" && s.NotifyMatch != nil {
 		s.NotifyMatch(ctx, input.TargetID)
 	}
 	httpapi.WriteJSON(w, http.StatusOK, response)
@@ -269,7 +297,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 	for _, match := range matches {
 		ids = append(ids, match.OtherID)
 	}
-	photos, err := loadApprovedPhotos(ctx, tx, ids)
+	racquets, err := loadMatchRacquets(ctx, tx, ids)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -279,21 +307,23 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, userID string) {
 		return
 	}
 
-	urls := s.signPhotos(ctx, photos)
 	items := make([]matchListRow, 0, len(matches))
 	for _, match := range matches {
-		photoURLs := urls[match.OtherID]
-		if photoURLs == nil {
-			photoURLs = []string{}
+		summary := racquets[match.OtherID]
+		if summary == nil {
+			summary = []matchRacquetSummary{}
 		}
 		items = append(items, matchListRow{
 			MatchID:      match.MatchID,
 			PlayerID:     match.OtherID,
 			DisplayName:  match.DisplayName,
+			AvatarID:     match.AvatarID,
+			AvatarURL:    match.AvatarURL,
+			AvatarLabel:  match.AvatarLabel,
+			Racquets:     summary,
 			MatchedAt:    match.MatchedAt,
 			HasInstagram: match.HasInstagram,
 			Revealed:     match.Revealed,
-			PhotoURLs:    photoURLs,
 			ChatState:    match.ChatState,
 			ChatBy:       nullStringPtr(match.ChatBy),
 		})
@@ -327,7 +357,7 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		httpapi.WriteError(w, http.StatusNotFound, "match not found")
 		return
 	}
-	photos, err := loadApprovedPhotos(ctx, tx, []string{match.OtherID})
+	racquets, err := loadMatchRacquets(ctx, tx, []string{match.OtherID})
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -336,18 +366,21 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
 	}
-	photoURLs := s.signPhotos(ctx, photos)[match.OtherID]
-	if photoURLs == nil {
-		photoURLs = []string{}
+	summary := racquets[match.OtherID]
+	if summary == nil {
+		summary = []matchRacquetSummary{}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, matchDetailResponse{
 		MatchID:      match.MatchID,
 		PlayerID:     match.OtherID,
 		DisplayName:  match.DisplayName,
+		AvatarID:     match.AvatarID,
+		AvatarURL:    match.AvatarURL,
+		AvatarLabel:  match.AvatarLabel,
+		Racquets:     summary,
 		MatchedAt:    match.MatchedAt,
 		HasInstagram: match.HasInstagram,
 		Revealed:     match.Revealed,
-		PhotoURLs:    photoURLs,
 		ChatState:    match.ChatState,
 		ChatBy:       nullStringPtr(match.ChatBy),
 	})
@@ -524,10 +557,11 @@ func (s *Service) Block(w http.ResponseWriter, r *http.Request, userID string) {
 
 const liveMatchesQuery = `
 SELECT m.id, CASE WHEN m.user_low = $1 THEN m.user_high ELSE m.user_low END,
-	p.display_name, m.matched_at, p.instagram_handle IS NOT NULL,
+	p.display_name, p.avatar_id, av.asset_path, av.label, m.matched_at, p.instagram_handle IS NOT NULL,
 	COALESCE(mr.revealed_at IS NOT NULL, false), m.chat_state, m.chat_requested_by
 FROM matches m
 JOIN profiles p ON p.user_id = CASE WHEN m.user_low = $1 THEN m.user_high ELSE m.user_low END
+JOIN avatars av ON av.id = p.avatar_id
 JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
 LEFT JOIN match_reveals mr ON mr.match_id = m.id AND mr.user_id = $1
 WHERE (m.user_low = $1 OR m.user_high = $1)
@@ -540,10 +574,11 @@ ORDER BY m.matched_at DESC, m.id`
 
 const detailMatchQuery = `
 SELECT m.id, CASE WHEN m.user_low = $2 THEN m.user_high ELSE m.user_low END,
-	p.display_name, m.matched_at, p.instagram_handle IS NOT NULL,
+	p.display_name, p.avatar_id, av.asset_path, av.label, m.matched_at, p.instagram_handle IS NOT NULL,
 	COALESCE(mr.revealed_at IS NOT NULL, false), m.chat_state, m.chat_requested_by
 FROM matches m
 JOIN profiles p ON p.user_id = CASE WHEN m.user_low = $2 THEN m.user_high ELSE m.user_low END
+JOIN avatars av ON av.id = p.avatar_id
 JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
 LEFT JOIN match_reveals mr ON mr.match_id = m.id AND mr.user_id = $2
 WHERE m.id = $1
@@ -554,16 +589,12 @@ WHERE m.id = $1
 			OR (blocker_id = m.user_high AND blocked_id = m.user_low)
 	)`
 
-const approvedPhotoQuery = `
-SELECT owner_id, object_key
-FROM photos
-WHERE owner_id = ANY($1::uuid[]) AND moderation_status = 'approved'
-ORDER BY owner_id, display_order`
-
 func loadMatch(ctx context.Context, tx *sql.Tx, userID, matchID string) (matchRow, bool, error) {
 	var match matchRow
 	err := tx.QueryRowContext(ctx, detailMatchQuery, matchID, userID).Scan(
-		&match.MatchID, &match.OtherID, &match.DisplayName, &match.MatchedAt, &match.HasInstagram, &match.Revealed,
+		&match.MatchID, &match.OtherID, &match.DisplayName,
+		&match.AvatarID, &match.AvatarURL, &match.AvatarLabel,
+		&match.MatchedAt, &match.HasInstagram, &match.Revealed,
 		&match.ChatState, &match.ChatBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return matchRow{}, false, nil
@@ -580,6 +611,7 @@ func scanMatches(rows *sql.Rows) ([]matchRow, error) {
 	for rows.Next() {
 		var match matchRow
 		if err := rows.Scan(&match.MatchID, &match.OtherID, &match.DisplayName,
+			&match.AvatarID, &match.AvatarURL, &match.AvatarLabel,
 			&match.MatchedAt, &match.HasInstagram, &match.Revealed, &match.ChatState, &match.ChatBy); err != nil {
 			return nil, err
 		}
@@ -588,50 +620,29 @@ func scanMatches(rows *sql.Rows) ([]matchRow, error) {
 	return matches, rows.Err()
 }
 
-type photoRow struct {
-	ownerID   string
-	objectKey string
-}
-
-func loadApprovedPhotos(ctx context.Context, tx *sql.Tx, ids []string) ([]photoRow, error) {
+func loadMatchRacquets(ctx context.Context, tx *sql.Tx, ids []string) (map[string][]matchRacquetSummary, error) {
+	byProfile := make(map[string][]matchRacquetSummary, len(ids))
 	if len(ids) == 0 {
-		return nil, nil
+		return byProfile, nil
 	}
-	rows, err := tx.QueryContext(ctx, approvedPhotoQuery, ids)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT pr.profile_id, r.id, r.brand, r.model, r.icon_path, pr.preferred
+		FROM profile_racquets pr JOIN racquets r ON r.id = pr.racquet_id
+		WHERE pr.profile_id = ANY($1::uuid[])
+		ORDER BY pr.profile_id, pr.display_order`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	photos := make([]photoRow, 0, len(ids)*photoLimit)
 	for rows.Next() {
-		var photo photoRow
-		if err := rows.Scan(&photo.ownerID, &photo.objectKey); err != nil {
+		var profileID string
+		var summary matchRacquetSummary
+		if err := rows.Scan(&profileID, &summary.ID, &summary.Brand, &summary.Model, &summary.IconURL, &summary.Preferred); err != nil {
 			return nil, err
 		}
-		photos = append(photos, photo)
+		byProfile[profileID] = append(byProfile[profileID], summary)
 	}
-	return photos, rows.Err()
-}
-
-// signPhotos maps owner id to at most three signed URLs. A signing failure
-// omits that URL and never fails the page.
-func (s *Service) signPhotos(ctx context.Context, photos []photoRow) map[string][]string {
-	urls := make(map[string][]string, len(photos))
-	if s.Presigner == nil {
-		return urls
-	}
-	for _, photo := range photos {
-		if len(urls[photo.ownerID]) >= photoLimit {
-			continue
-		}
-		signed, err := s.Presigner.PresignGet(ctx, photopkg.ThumbKey(photo.objectKey), photoExpiry)
-		if err != nil {
-			slog.Warn("match photo URL unavailable", "event", "provider.photo_url_failed", "provider", "s3", "operation", "presign_get")
-			continue
-		}
-		urls[photo.ownerID] = append(urls[photo.ownerID], signed)
-	}
-	return urls
+	return byProfile, rows.Err()
 }
 
 func validUUID(value string) bool {
