@@ -136,3 +136,45 @@ test('Likes you stale 409 reloads the queue without a success scene', async ({ p
   await expect(page.locator('.sidebar-nav a[href="/likes"] .nav-count')).toHaveText('1');
   expect(loads()).toBeGreaterThanOrEqual(2);
 });
+
+test('Likes you Safety opens the real report/block dialog and updates shared state only after action', async ({
+  page
+}) => {
+  await mockSignedIn(page);
+  const priyaID = '11111111-1111-4111-8111-111111111111';
+  const state = {
+    cards: [
+      card(priyaID, 'Priya'),
+      card('33333333-3333-4333-8333-333333333333', 'Nadia')
+    ]
+  };
+  await mockQueue(page, state);
+  let blocks = 0;
+  let reactions = 0;
+  await page.route('**/api/v1/reactions', (route) => {
+    reactions += 1;
+    return route.abort();
+  });
+  await page.route('**/api/v1/blocks', async (route) => {
+    blocks += 1;
+    expect(route.request().postDataJSON()).toEqual({ target_id: priyaID });
+    state.cards = state.cards.filter((item) => item.player.player_id !== priyaID);
+    await route.fulfill({ status: 204, body: '' });
+  });
+
+  await page.goto('/likes');
+  await expect(page.getByRole('heading', { name: 'Priya, 31' })).toBeVisible();
+  await expect(page.locator('.sidebar-nav a[href="/likes"] .nav-count')).toHaveText('2');
+  await page.getByRole('button', { name: 'Safety options for Priya' }).click();
+  await expect(page.getByRole('heading', { name: 'Report Priya' })).toBeVisible();
+  expect(blocks).toBe(0);
+  await page.getByRole('button', { name: 'Block instead' }).click();
+  await expect(page.getByRole('heading', { name: 'Block Priya?' })).toBeVisible();
+  expect(blocks).toBe(0);
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Nadia, 31' })).toBeFocused();
+  await expect(page.locator('.sidebar-nav a[href="/likes"] .nav-count')).toHaveText('1');
+  expect(blocks).toBe(1);
+  expect(reactions).toBe(0);
+});

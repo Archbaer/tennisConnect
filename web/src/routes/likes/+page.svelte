@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { ApiError, apiJSON, type DiscoveryCard, type ReactionOutcome } from '#lib/api';
   import ClubCard from '#lib/ClubCard.svelte';
   import { noteMatchCreated } from '#lib/matchState';
@@ -7,6 +7,7 @@
   import { refreshPendingLikes } from '#lib/likesState';
   import ReactionScene from '#lib/reaction/ReactionScene.svelte';
   import { reactionPresentation } from '#lib/reactionOutcome';
+  import SafetyDialog from '#lib/SafetyDialog.svelte';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import { showToast } from '#lib/toasts';
 
@@ -17,7 +18,9 @@
   let error = $state('');
   let status = $state('');
   let heading: HTMLHeadingElement;
+  let safetyTarget = $state<DiscoveryCard | null>(null);
   let reactionScene: ReactionScene;
+  let safety: SafetyDialog;
 
   let card = $derived(cards[0]);
 
@@ -59,23 +62,36 @@
       const next = cards[0]?.player;
       status = next ? `Next player: ${next.display_name}.` : 'Likes queue complete.';
       if (presentation) await reactionScene.play(presentation);
+      await tick();
       if (next) document.getElementById(`name-${next.player_id}`)?.focus({ preventScroll: true });
       else heading?.focus({ preventScroll: true });
       if (!presentation) showToast(action === 'pass' ? 'Pass saved.' : 'Like saved.');
     } catch (problem) {
       if (problem instanceof ApiError && (problem.status === 404 || problem.status === 409 || problem.status === 410)) {
         await load(true);
-        await refreshPendingLikes();
       }
+      await refreshPendingLikes();
       error = problem instanceof Error ? problem.message : 'That reaction did not save.';
     } finally {
       acting = '';
     }
   }
 
-  async function afterBlock(targetID: string) {
+  async function afterSafety(targetID: string) {
     cards = cards.filter((item) => item.player.player_id !== targetID);
     await refreshPendingLikes();
+    if (!cards.length && cursor) await load(false);
+    const next = cards[0]?.player;
+    status = next ? `Next player: ${next.display_name}.` : 'Likes queue complete.';
+    await tick();
+    if (next) document.getElementById(`name-${next.player_id}`)?.focus({ preventScroll: true });
+    else heading?.focus({ preventScroll: true });
+  }
+
+  async function openSafety(cardItem: DiscoveryCard) {
+    safetyTarget = cardItem;
+    await tick();
+    await safety.openReport();
   }
 </script>
 
@@ -106,11 +122,22 @@
       busy={acting === card.player.player_id || !$online}
       onlike={() => react(card.player.player_id, 'like')}
       onpass={() => react(card.player.player_id, 'pass')}
-      onsafety={() => void afterBlock(card.player.player_id)}
+      onsafety={() => void openSafety(card)}
     />
     {#if cursor}
       <button class="btn btn-outline-secondary" disabled={loading} onclick={() => load(false)}>More likes</button>
     {/if}
   {/if}
   <ReactionScene bind:this={reactionScene} />
+  <SafetyDialog
+    bind:this={safety}
+    targetId={safetyTarget?.player.player_id ?? ''}
+    targetName={safetyTarget?.player.display_name ?? 'this player'}
+    onBlocked={() => {
+      if (safetyTarget) void afterSafety(safetyTarget.player.player_id);
+    }}
+    onReported={() => {
+      if (safetyTarget) void afterSafety(safetyTarget.player.player_id);
+    }}
+  />
 </section>

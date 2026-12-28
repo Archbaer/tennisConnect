@@ -68,21 +68,28 @@ import Icon from '#lib/Icon.svelte';
       if (presentation) {
         if (result.outcome === 'matched') noteMatchCreated();
         await reactionScene.play(presentation);
-        const next = cards[0];
-        const target = next ? document.getElementById(`name-${next.player.player_id}`) : document.querySelector('h1');
-        target?.focus({ preventScroll: true });
       } else {
         showToast(action === 'like' ? 'Match request sent.' : 'Pass saved.');
       }
+      await focusNext();
     } catch (problem) {
       if (problem instanceof ApiError && (problem.status === 404 || problem.status === 409 || problem.status === 410)) {
         await load(true);
-        await refreshPendingLikes();
       }
+      await refreshPendingLikes();
       error = problem instanceof Error ? problem.message : 'That reaction did not save.';
     } finally {
       acting = null;
     }
+  }
+
+  async function focusNext() {
+    await tick();
+    const next = cards[0];
+    const target = next
+      ? document.getElementById(`name-${next.player.player_id}`)
+      : document.querySelector<HTMLElement>('h1');
+    target?.focus({ preventScroll: true });
   }
 
   function advance(targetID: string) {
@@ -118,7 +125,7 @@ import Icon from '#lib/Icon.svelte';
   <header class="discover-head">
     <div>
       <p class="kicker">Discover</p>
-      <h1 class="mb-0">Players near you</h1>
+      <h1 class="mb-0" tabindex="-1">Players near you</h1>
     </div>
     <label class="radius">
       <span class="kicker">Radius</span>
@@ -198,10 +205,16 @@ import Icon from '#lib/Icon.svelte';
     targetId={safetyTarget?.player.player_id ?? ''}
     targetName={safetyTarget?.player.display_name ?? 'this player'}
     onBlocked={() => {
-      if (safetyTarget) advance(safetyTarget.player.player_id);
+      if (safetyTarget) {
+        advance(safetyTarget.player.player_id);
+        void refreshPendingLikes();
+      }
     }}
     onReported={() => {
-      if (safetyTarget) advance(safetyTarget.player.player_id);
+      if (safetyTarget) {
+        advance(safetyTarget.player.player_id);
+        void refreshPendingLikes();
+      }
     }}
   />
 </section>
