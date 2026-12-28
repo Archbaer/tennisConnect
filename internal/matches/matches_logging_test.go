@@ -26,7 +26,7 @@ func captureDefaultLog(t *testing.T) *bytes.Buffer {
 
 func TestBlockEventUsesActorRefsOnly(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	logs := captureDefaultLog(t)
 	blocker, blocked := insertUser(t, "logger-blocker"), insertUser(t, "logger-blocked")
 	insertProfile(t, blocker, "Blocker", "")

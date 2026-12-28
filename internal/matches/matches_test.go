@@ -2,7 +2,6 @@ package matches
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,39 +10,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"tennisconnect/internal/testutil"
 )
 
 var emailCounter atomic.Int64
 
-type fakePresigner struct {
-	mu    sync.Mutex
-	calls []string
-	fail  bool
-}
-
-func (f *fakePresigner) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, key)
-	if f.fail {
-		return "", fmt.Errorf("presign failed")
-	}
-	return "https://tennisconnect-photos.s3.eu-west-2.amazonaws.com/" + key + "?X-Amz-Expires=300", nil
-}
-
-func (f *fakePresigner) recorded() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.calls...)
-}
-
-func newService(t *testing.T) (*Service, *fakePresigner) {
+func newService(t *testing.T) *Service {
 	t.Helper()
-	presigner := &fakePresigner{}
-	return &Service{DB: testutil.DB, AppBaseURL: "http://localhost:8080", Presigner: presigner}, presigner
+	return &Service{DB: testutil.DB, AppBaseURL: "http://localhost:8080"}
 }
 
 func insertUser(t *testing.T, name string) string {
@@ -76,18 +51,14 @@ func insertProfile(t *testing.T, userID, name, handle string) {
 	}
 }
 
-func insertApprovedPhoto(t *testing.T, userID, key string, order int) {
-	t.Helper()
-	if _, err := testutil.DB.Exec(`
-		INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-		VALUES ($1, $2, $3, 'approved')`, userID, key, order); err != nil {
-		t.Fatalf("insert photo: %v", err)
-	}
-}
-
 func react(t *testing.T, service *Service, actorID, targetID, action string) (*httptest.ResponseRecorder, reactionResponse) {
 	t.Helper()
-	body := fmt.Sprintf(`{"target_id":%q,"action":%q}`, targetID, action)
+	return reactFrom(t, service, actorID, targetID, action, "discover")
+}
+
+func reactFrom(t *testing.T, service *Service, actorID, targetID, action, source string) (*httptest.ResponseRecorder, reactionResponse) {
+	t.Helper()
+	body := fmt.Sprintf(`{"target_id":%q,"action":%q,"source":%q}`, targetID, action, source)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/reactions", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -157,7 +128,7 @@ func block(t *testing.T, service *Service, blockerID, blockedID string) *httptes
 
 func TestReactionLikeWithoutReciprocalDoesNotMatch(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -166,8 +137,8 @@ func TestReactionLikeWithoutReciprocalDoesNotMatch(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("like returned %d: %s", response.Code, response.Body.String())
 	}
-	if decoded.Matched {
-		t.Fatal("one-way like must not create a match")
+	if decoded.Outcome != "liked" {
+		t.Fatalf("one-way like outcome = %q, want liked", decoded.Outcome)
 	}
 	if decoded.MatchID != nil {
 		t.Fatalf("one-way like returned match id %q", *decoded.MatchID)
@@ -176,20 +147,20 @@ func TestReactionLikeWithoutReciprocalDoesNotMatch(t *testing.T) {
 
 func TestReactionReciprocalLikeCreatesExactlyOneMatch(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
 
 	first, firstResponse := react(t, service, alex, priya, "like")
-	if first.Code != http.StatusOK || firstResponse.Matched {
+	if first.Code != http.StatusOK || firstResponse.Outcome != "liked" {
 		t.Fatalf("first like: %d %+v", first.Code, firstResponse)
 	}
 	second, secondResponse := react(t, service, priya, alex, "like")
 	if second.Code != http.StatusOK {
 		t.Fatalf("reciprocal like returned %d: %s", second.Code, second.Body.String())
 	}
-	if !secondResponse.Matched || secondResponse.MatchID == nil {
+	if secondResponse.Outcome != "matched" || secondResponse.MatchID == nil {
 		t.Fatalf("reciprocal like did not match: %+v", secondResponse)
 	}
 
@@ -204,7 +175,7 @@ func TestReactionReciprocalLikeCreatesExactlyOneMatch(t *testing.T) {
 
 func TestReactionRejectsDuplicateTargetAction(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -227,7 +198,7 @@ func TestReactionRejectsDuplicateTargetAction(t *testing.T) {
 
 func TestReactionRejectsSelfAndUnknownInput(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex := insertUser(t, "alex")
 	insertProfile(t, alex, "Alex", "")
 
@@ -240,7 +211,7 @@ func TestReactionRejectsSelfAndUnknownInput(t *testing.T) {
 		{name: "unknown action", body: `{"target_id":"00000000-0000-4000-8000-000000000001","action":"superlike"}`, want: http.StatusBadRequest},
 		{name: "missing target", body: `{"action":"like"}`, want: http.StatusBadRequest},
 		{name: "malformed uuid", body: `{"target_id":"nope","action":"like"}`, want: http.StatusBadRequest},
-		{name: "unknown target", body: `{"target_id":"00000000-0000-4000-8000-000000000001","action":"like"}`, want: http.StatusNotFound},
+		{name: "unknown target", body: `{"target_id":"00000000-0000-4000-8000-000000000001","action":"like","source":"discover"}`, want: http.StatusNotFound},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -257,7 +228,7 @@ func TestReactionRejectsSelfAndUnknownInput(t *testing.T) {
 
 func TestConcurrentReciprocalLikesCreateOneMatch(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -290,7 +261,7 @@ func TestConcurrentReciprocalLikesCreateOneMatch(t *testing.T) {
 	// completes the pair); both must still be able to read it afterwards.
 	matched := 0
 	for _, response := range responses {
-		if response.Matched {
+		if response.Outcome == "matched" {
 			matched++
 		}
 	}
@@ -306,12 +277,16 @@ func TestConcurrentReciprocalLikesCreateOneMatch(t *testing.T) {
 
 func TestListMatchesShowsOnlyOwnMatchesWithBooleanInstagram(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya, sam := insertUser(t, "alex"), insertUser(t, "priya"), insertUser(t, "sam")
 	insertProfile(t, alex, "Alex", "alex.plays")
 	insertProfile(t, priya, "Priya", "priya.plays")
 	insertProfile(t, sam, "Sam", "")
-	insertApprovedPhoto(t, priya, "photos/priya/1", 1)
+	if _, err := testutil.DB.Exec(`
+		INSERT INTO profile_racquets (profile_id, racquet_id, preferred, display_order)
+		VALUES ($1, 'wilson-blade-98', true, 1)`, priya); err != nil {
+		t.Fatal(err)
+	}
 
 	react(t, service, alex, priya, "like")
 	react(t, service, priya, alex, "like")
@@ -330,8 +305,14 @@ func TestListMatchesShowsOnlyOwnMatchesWithBooleanInstagram(t *testing.T) {
 	if !row.HasInstagram {
 		t.Fatal("has_instagram should be true for a matched player with a handle")
 	}
-	if len(row.PhotoURLs) != 1 || !strings.HasPrefix(row.PhotoURLs[0], "https://") {
-		t.Fatalf("photo URLs = %v", row.PhotoURLs)
+	if row.AvatarID != "portrait-01" || row.AvatarURL != "/avatars/portrait-01.svg" || row.AvatarLabel == "" {
+		t.Fatalf("match list avatar = %#v", row)
+	}
+	if len(row.Racquets) != 1 || row.Racquets[0].ID != "wilson-blade-98" || !row.Racquets[0].Preferred {
+		t.Fatalf("match list racquets = %+v", row.Racquets)
+	}
+	if strings.Contains(response.Body.String(), "photo_urls") || strings.Contains(response.Body.String(), "object_key") {
+		t.Fatalf("match list exposed legacy photo fields: %s", response.Body.String())
 	}
 	if strings.Contains(response.Body.String(), "priya.plays") {
 		t.Fatal("match list leaked the Instagram handle")
@@ -345,7 +326,7 @@ func TestListMatchesShowsOnlyOwnMatchesWithBooleanInstagram(t *testing.T) {
 
 func TestMatchDetailIsMemberOnly(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya, sam := insertUser(t, "alex"), insertUser(t, "priya"), insertUser(t, "sam")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -370,7 +351,7 @@ func TestMatchDetailIsMemberOnly(t *testing.T) {
 
 func TestInstagramDisclosureIsMatchScopedAndOnDemand(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya, sam := insertUser(t, "alex"), insertUser(t, "priya"), insertUser(t, "sam")
 	insertProfile(t, alex, "Alex", "alex.plays")
 	insertProfile(t, priya, "Priya", "priya.plays")
@@ -419,7 +400,7 @@ func TestInstagramDisclosureIsMatchScopedAndOnDemand(t *testing.T) {
 
 func TestNoInstagramMatchReturnsEmptyHandle(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -438,24 +419,22 @@ func TestNoInstagramMatchReturnsEmptyHandle(t *testing.T) {
 
 func TestBlockClosesMatchAndRevokesBothDirections(t *testing.T) {
 	testutil.ResetTables(t)
-	service, presigner := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "alex.plays")
 	insertProfile(t, priya, "Priya", "priya.plays")
-	insertApprovedPhoto(t, priya, "photos/priya/1", 1)
-	insertApprovedPhoto(t, alex, "photos/alex/1", 1)
 
 	react(t, service, alex, priya, "like")
 	_, matched := react(t, service, priya, alex, "like")
-	if _, before := listMatches(t, service, alex); len(before.Matches) != 1 || len(before.Matches[0].PhotoURLs) == 0 {
-		t.Fatalf("pre-block list = %+v, want one match with photo URLs", before.Matches)
+	if _, before := listMatches(t, service, alex); len(before.Matches) != 1 || before.Matches[0].AvatarID != "portrait-01" {
+		t.Fatalf("pre-block list = %+v, want one match with preset avatar", before.Matches)
 	}
 
 	if response := block(t, service, alex, priya); response.Code != http.StatusNoContent {
 		t.Fatalf("block returned %d: %s", response.Code, response.Body.String())
 	}
 
-	// Both directions lose the match, the detail, the handle and the photos.
+	// Both directions lose the match, detail, handle and identity summaries.
 	for _, viewer := range []string{alex, priya} {
 		_, list := listMatches(t, service, viewer)
 		if len(list.Matches) != 0 {
@@ -468,14 +447,11 @@ func TestBlockClosesMatchAndRevokesBothDirections(t *testing.T) {
 			t.Fatalf("%s disclosure after block returned %d, want 404", viewer, response.Code)
 		}
 	}
-	if len(presigner.recorded()) == 0 {
-		t.Fatal("test did not exercise photo URL issuance before the block")
-	}
 }
 
 func TestBlockIsIdempotentAndRejectsSelf(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -498,7 +474,7 @@ func TestBlockIsIdempotentAndRejectsSelf(t *testing.T) {
 
 func TestBlockedPairCannotCreateNewMatch(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -514,39 +490,9 @@ func TestBlockedPairCannotCreateNewMatch(t *testing.T) {
 	}
 }
 
-func TestMatchDetailIssuesOnlyApprovedPhotos(t *testing.T) {
-	testutil.ResetTables(t)
-	service, presigner := newService(t)
-	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
-	insertProfile(t, alex, "Alex", "")
-	insertProfile(t, priya, "Priya", "")
-	insertApprovedPhoto(t, priya, "photos/priya/1", 1)
-	if _, err := testutil.DB.Exec(`
-		INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-		VALUES ($1, 'photos/priya/pending', 2, 'pending')`, priya); err != nil {
-		t.Fatalf("insert pending photo: %v", err)
-	}
-
-	react(t, service, alex, priya, "like")
-	_, matched := react(t, service, priya, alex, "like")
-
-	response, detail := matchDetail(t, service, alex, *matched.MatchID)
-	if response.Code != http.StatusOK {
-		t.Fatalf("detail returned %d", response.Code)
-	}
-	if len(detail.PhotoURLs) != 1 {
-		t.Fatalf("photo URLs = %v, want only the approved photo", detail.PhotoURLs)
-	}
-	for _, key := range presigner.recorded() {
-		if strings.Contains(key, "pending") {
-			t.Fatalf("presigned a pending photo: %q", key)
-		}
-	}
-}
-
 func TestMatchResponseNeverCaches(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex := insertUser(t, "alex")
 	insertProfile(t, alex, "Alex", "")
 
@@ -558,7 +504,7 @@ func TestMatchResponseNeverCaches(t *testing.T) {
 
 func TestReactionRequiresJSONContentType(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -575,7 +521,7 @@ func TestReactionRequiresJSONContentType(t *testing.T) {
 
 func TestReactionRequiresAllowedOrigin(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -600,7 +546,7 @@ func TestReactionRequiresAllowedOrigin(t *testing.T) {
 
 func TestMatchDetailRejectsMalformedID(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex := insertUser(t, "alex")
 	insertProfile(t, alex, "Alex", "")
 
@@ -615,7 +561,7 @@ func TestMatchDetailRejectsMalformedID(t *testing.T) {
 
 func TestMatchListOrdersNewestFirst(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya, sam := insertUser(t, "alex"), insertUser(t, "priya"), insertUser(t, "sam")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -637,7 +583,7 @@ func TestMatchListOrdersNewestFirst(t *testing.T) {
 
 func TestReactionAcceptsMixedCaseTarget(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -650,7 +596,7 @@ func TestReactionAcceptsMixedCaseTarget(t *testing.T) {
 		t.Fatalf("upper-case target returned %d: %s", response.Code, response.Body.String())
 	}
 	second, matched := react(t, service, priya, alex, "like")
-	if second.Code != http.StatusOK || !matched.Matched {
+	if second.Code != http.StatusOK || matched.Outcome != "matched" {
 		t.Fatalf("reciprocal like after a mixed-case like: %d %+v", second.Code, matched)
 	}
 	var count int
@@ -664,7 +610,7 @@ func TestReactionAcceptsMixedCaseTarget(t *testing.T) {
 
 func TestReactionRejectsMixedCaseSelf(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex := insertUser(t, "alex")
 	insertProfile(t, alex, "Alex", "")
 
@@ -676,7 +622,7 @@ func TestReactionRejectsMixedCaseSelf(t *testing.T) {
 
 func TestBlockRejectsUnknownAndDeletedTarget(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")
@@ -701,11 +647,10 @@ func TestBlockRejectsUnknownAndDeletedTarget(t *testing.T) {
 
 func TestMatchReadsHideSoftDeletedAccounts(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya := insertUser(t, "alex"), insertUser(t, "priya")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "priya.plays")
-	insertApprovedPhoto(t, priya, "photos/priya/1", 1)
 
 	react(t, service, alex, priya, "like")
 	_, matched := react(t, service, priya, alex, "like")
@@ -756,7 +701,7 @@ func TestInstagramHandleSchemaMatchesGoValidator(t *testing.T) {
 
 func TestBlockRacingAReactionCannotCreateAMatch(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 
 	// Repeat the race in-process: a single attempt can pass by luck of
 	// scheduling, and the invariant is about the interleaving, not one run.
@@ -811,7 +756,7 @@ func reveal(t *testing.T, service *Service, userID, matchID string) *httptest.Re
 
 func TestRevealIsPerUserAndIdempotent(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newService(t)
+	service := newService(t)
 	alex, priya, sam := insertUser(t, "alex"), insertUser(t, "priya"), insertUser(t, "sam")
 	insertProfile(t, alex, "Alex", "")
 	insertProfile(t, priya, "Priya", "")

@@ -90,6 +90,7 @@ func TestMuxRoutesAuthEndpoints(t *testing.T) {
 		{name: "photo url unauthorized", method: http.MethodGet, path: "/api/v1/photos/00000000-0000-4000-8000-000000000000/url", want: http.StatusUnauthorized},
 		{name: "discovery unauthorized", method: http.MethodGet, path: "/api/v1/discovery", want: http.StatusUnauthorized},
 		{name: "reaction unauthorized", method: http.MethodPost, path: "/api/v1/reactions", body: `{}`, contentType: "application/json", want: http.StatusUnauthorized},
+		{name: "incoming likes unauthorized", method: http.MethodGet, path: "/api/v1/likes/incoming", want: http.StatusUnauthorized},
 		{name: "match list unauthorized", method: http.MethodGet, path: "/api/v1/matches", want: http.StatusUnauthorized},
 		{name: "match detail unauthorized", method: http.MethodGet, path: "/api/v1/matches/00000000-0000-4000-8000-000000000000", want: http.StatusUnauthorized},
 		{name: "match instagram unauthorized", method: http.MethodGet, path: "/api/v1/matches/00000000-0000-4000-8000-000000000000/instagram", want: http.StatusUnauthorized},

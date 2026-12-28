@@ -119,7 +119,7 @@ scored AS (
 				* power(sin(radians(e.lon - (SELECT lon FROM viewer)) / 2), 2)))) AS dist_m
 		FROM effective e
 	) d
-	WHERE d.dist_m <= $2
+	WHERE ($8::boolean OR d.dist_m <= $2)
 )
 SELECT s.user_id, s.display_miles, p.display_name, p.gender, p.skill_level, p.bio, u.birth_date, p.competitiveness, p.format,
 	p.avatar_id, av.asset_path, av.label
@@ -176,6 +176,10 @@ WHERE s.user_id <> $1
 			AND ca.start_time < vs.end_time
 			AND vs.start_time < ca.end_time
 	)
+	AND (NOT $8::boolean OR EXISTS (
+		SELECT 1 FROM reactions incoming
+		WHERE incoming.actor_id = s.user_id AND incoming.target_id = $1 AND incoming.action = 'like'
+	))
 	AND ($3::int IS NULL OR s.display_miles > $3 OR (s.display_miles = $3 AND s.user_id > $4::uuid))
 ORDER BY s.display_miles, s.user_id
 LIMIT $5`
@@ -384,7 +388,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, userID string) {
 		cursorUser = request.cursor.userID
 	}
 	rows, err := tx.QueryContext(ctx, candidateQuery,
-		userID, float64(request.radius)*metresPerMile, cursorMiles, cursorUser, request.limit+1, nil, latDeltaDegrees(request.radius))
+		userID, float64(request.radius)*metresPerMile, cursorMiles, cursorUser, request.limit+1, nil, latDeltaDegrees(request.radius), false)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
@@ -498,7 +502,7 @@ func (s *Service) Detail(w http.ResponseWriter, r *http.Request, userID string) 
 	}
 
 	rows, err := tx.QueryContext(ctx, candidateQuery,
-		userID, float64(radius)*metresPerMile, nil, nil, 1, targetID, latDeltaDegrees(radius))
+		userID, float64(radius)*metresPerMile, nil, nil, 1, targetID, latDeltaDegrees(radius), false)
 	if err != nil {
 		httpapi.WriteError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 		return
