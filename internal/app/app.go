@@ -23,9 +23,7 @@ import (
 	"tennisconnect/internal/discovery"
 	"tennisconnect/internal/location"
 	"tennisconnect/internal/matches"
-	"tennisconnect/internal/moderation"
 	"tennisconnect/internal/observability"
-	"tennisconnect/internal/photos"
 	"tennisconnect/internal/profile"
 	"tennisconnect/internal/push"
 	"tennisconnect/internal/reviewer"
@@ -49,7 +47,7 @@ func healthHandler(ping func(context.Context) error) http.HandlerFunc {
 	}
 }
 
-func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *location.Service, discoverySvc *discovery.Service, matchSvc *matches.Service, safetySvc *safety.Service, accountSvc *account.Service, reviewerSvc *reviewer.Service, chatSvc *chat.Service, ping func(context.Context) error) *http.ServeMux {
+func NewMux(authSvc *auth.Service, locationSvc *location.Service, discoverySvc *discovery.Service, matchSvc *matches.Service, safetySvc *safety.Service, accountSvc *account.Service, reviewerSvc *reviewer.Service, chatSvc *chat.Service, ping func(context.Context) error) *http.ServeMux {
 	mux := http.NewServeMux()
 	profiles := &profile.Service{DB: authSvc.DB, AppBaseURL: authSvc.AppBaseURL}
 	mux.Handle("GET /healthz", healthHandler(ping))
@@ -63,10 +61,6 @@ func NewMux(authSvc *auth.Service, photoSvc *photos.Service, locationSvc *locati
 	mux.Handle("PUT /api/v1/profile", authSvc.RequireUser(profiles.Put))
 	mux.Handle("GET /api/v1/avatars", authSvc.RequireUser(profiles.Avatars))
 	mux.Handle("GET /api/v1/racquets", authSvc.RequireUser(profiles.Racquets))
-	mux.Handle("POST /api/v1/photos", authSvc.RequireUser(photoSvc.Upload))
-	mux.Handle("POST /api/v1/photos/{id}/process", authSvc.RequireUser(photoSvc.Process))
-	mux.Handle("GET /api/v1/photos", authSvc.RequireUser(photoSvc.List))
-	mux.Handle("GET /api/v1/photos/{id}/url", authSvc.RequireUser(photoSvc.URL))
 	mux.Handle("PUT /api/v1/location", authSvc.RequireUser(locationSvc.Put))
 	mux.Handle("GET /api/v1/location", authSvc.RequireUser(locationSvc.Get))
 	mux.Handle("PUT /api/v1/location/travel", authSvc.RequireUser(locationSvc.PutTravel))
@@ -147,9 +141,6 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	photoSvc := &photos.Service{DB: db, AppBaseURL: cfg.AppBaseURL, Storage: photoStore}
-	photoSvc.Moderator = moderation.Manual{}
-
 	locationSvc := &location.Service{DB: db, AppBaseURL: cfg.AppBaseURL}
 	if cfg.MapboxAccessToken != "" {
 		locationSvc.Geocoder = location.NewMapbox(cfg.MapboxAccessToken)
@@ -204,7 +195,7 @@ func Run() error {
 	if err := validateWebDir(cfg.WebDir); err != nil {
 		return err
 	}
-	mux := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, chatSvc, db.PingContext)
+	mux := NewMux(authSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, chatSvc, db.PingContext)
 	mux.Handle("GET /api/v1/photo-file", http.HandlerFunc(photoStore.ServeSigned))
 	mux.Handle("GET /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.GetPreferences))
 	mux.Handle("PUT /api/v1/account/email-preferences", authSvc.RequireUser(digestSvc.PutPreferences))

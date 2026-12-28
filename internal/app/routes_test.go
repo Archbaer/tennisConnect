@@ -17,13 +17,12 @@ import (
 	"tennisconnect/internal/discovery"
 	"tennisconnect/internal/location"
 	"tennisconnect/internal/matches"
-	"tennisconnect/internal/photos"
 	"tennisconnect/internal/reviewer"
 	"tennisconnect/internal/safety"
 	"tennisconnect/internal/testutil"
 )
 
-func newTestServices(t *testing.T) (*auth.Service, *photos.Service, *location.Service, *discovery.Service, *matches.Service, *safety.Service, *account.Service, *reviewer.Service) {
+func newTestServices(t *testing.T) (*auth.Service, *location.Service, *discovery.Service, *matches.Service, *safety.Service, *account.Service, *reviewer.Service) {
 	t.Helper()
 	testutil.ResetTables(t)
 	authSvc := &auth.Service{
@@ -34,7 +33,6 @@ func newTestServices(t *testing.T) (*auth.Service, *photos.Service, *location.Se
 		SendMagicLink:      func(context.Context, string, string) error { return nil },
 	}
 	return authSvc,
-		&photos.Service{DB: testutil.DB, AppBaseURL: "http://localhost:8080"},
 		&location.Service{DB: testutil.DB, AppBaseURL: "http://localhost:8080"},
 		&discovery.Service{DB: testutil.DB},
 		&matches.Service{DB: testutil.DB, AppBaseURL: "http://localhost:8080"},
@@ -63,8 +61,8 @@ func authenticatedRequest(t *testing.T, method, path, body string, cookie *http.
 }
 
 func TestMuxRoutesAuthEndpoints(t *testing.T) {
-	authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc := newTestServices(t)
-	handler := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, &chat.Service{DB: testutil.DB}, testutil.DB.PingContext)
+	authSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc := newTestServices(t)
+	handler := NewMux(authSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, &chat.Service{DB: testutil.DB}, testutil.DB.PingContext)
 	tests := []struct {
 		name        string
 		method      string
@@ -84,10 +82,6 @@ func TestMuxRoutesAuthEndpoints(t *testing.T) {
 		{name: "put profile unauthorized", method: http.MethodPut, path: "/api/v1/profile", body: `{}`, contentType: "application/json", want: http.StatusUnauthorized},
 		{name: "avatars unauthorized", method: http.MethodGet, path: "/api/v1/avatars", want: http.StatusUnauthorized},
 		{name: "racquets unauthorized", method: http.MethodGet, path: "/api/v1/racquets", want: http.StatusUnauthorized},
-		{name: "upload photo unauthorized", method: http.MethodPost, path: "/api/v1/photos", want: http.StatusUnauthorized},
-		{name: "process photo unauthorized", method: http.MethodPost, path: "/api/v1/photos/00000000-0000-4000-8000-000000000000/process", want: http.StatusUnauthorized},
-		{name: "list photos unauthorized", method: http.MethodGet, path: "/api/v1/photos", want: http.StatusUnauthorized},
-		{name: "photo url unauthorized", method: http.MethodGet, path: "/api/v1/photos/00000000-0000-4000-8000-000000000000/url", want: http.StatusUnauthorized},
 		{name: "discovery unauthorized", method: http.MethodGet, path: "/api/v1/discovery", want: http.StatusUnauthorized},
 		{name: "reaction unauthorized", method: http.MethodPost, path: "/api/v1/reactions", body: `{}`, contentType: "application/json", want: http.StatusUnauthorized},
 		{name: "incoming likes unauthorized", method: http.MethodGet, path: "/api/v1/likes/incoming", want: http.StatusUnauthorized},
@@ -124,23 +118,31 @@ func TestMuxRoutesAuthEndpoints(t *testing.T) {
 
 func TestNoPublicRouteServesPhotoObjects(t *testing.T) {
 	authSvc := &auth.Service{DB: testutil.DB, AppBaseURL: "http://localhost:8080"}
-	handler := NewMux(authSvc, &photos.Service{DB: testutil.DB}, &location.Service{DB: testutil.DB}, &discovery.Service{DB: testutil.DB}, &matches.Service{DB: testutil.DB}, &safety.Service{DB: testutil.DB}, &account.Service{DB: testutil.DB}, &reviewer.Service{DB: testutil.DB}, &chat.Service{DB: testutil.DB}, func(context.Context) error { return nil })
-	for _, path := range []string{"/api/v1/photos/00000000-0000-4000-8000-000000000000", "/api/v1/photos/00000000-0000-4000-8000-000000000000/process"} {
-		request := httptest.NewRequest(http.MethodGet, path, nil)
+	handler := NewMux(authSvc, &location.Service{DB: testutil.DB}, &discovery.Service{DB: testutil.DB}, &matches.Service{DB: testutil.DB}, &safety.Service{DB: testutil.DB}, &account.Service{DB: testutil.DB}, &reviewer.Service{DB: testutil.DB}, &chat.Service{DB: testutil.DB}, func(context.Context) error { return nil })
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/photos"},
+		{http.MethodGet, "/api/v1/photos"},
+		{http.MethodPost, "/api/v1/photos/00000000-0000-4000-8000-000000000000/process"},
+		{http.MethodGet, "/api/v1/photos/00000000-0000-4000-8000-000000000000/url"},
+	} {
+		request := httptest.NewRequest(route.method, route.path, nil)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		if response.Code != http.StatusNotFound && response.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("GET %s status = %d", path, response.Code)
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("%s %s status = %d, want 404", route.method, route.path, response.Code)
 		}
 		if response.Body.Len() > 0 && bytes.HasPrefix(response.Body.Bytes(), []byte{0xff, 0xd8}) {
-			t.Fatalf("GET %s served image bytes", path)
+			t.Fatalf("%s served image bytes", route.path)
+		}
+		if strings.Contains(strings.ToLower(response.Body.String()), "<html") {
+			t.Fatalf("%s served SPA HTML", route.path)
 		}
 	}
 }
 
 func TestLocationRoutesRequireSession(t *testing.T) {
-	authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc := newTestServices(t)
-	handler := NewMux(authSvc, photoSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, &chat.Service{DB: testutil.DB}, testutil.DB.PingContext)
+	authSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc := newTestServices(t)
+	handler := NewMux(authSvc, locationSvc, discoverySvc, matchSvc, safetySvc, accountSvc, reviewerSvc, &chat.Service{DB: testutil.DB}, testutil.DB.PingContext)
 	userID := testutil.InsertUser(t, "routes@example.com")
 	cookie := insertTestSession(t, userID)
 

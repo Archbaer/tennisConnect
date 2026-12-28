@@ -31,13 +31,12 @@ const (
 )
 
 var categories = map[string]struct{}{
-	"fake_profile":         {},
-	"inappropriate_photos": {},
-	"harassment":           {},
-	"contact_details":      {},
-	"underage":             {},
-	"other":                {},
-	"chat_abuse":           {},
+	"fake_profile":    {},
+	"harassment":      {},
+	"contact_details": {},
+	"underage":        {},
+	"other":           {},
+	"chat_abuse":      {},
 }
 
 // evidenceStorage is the private object store for chat screenshots.
