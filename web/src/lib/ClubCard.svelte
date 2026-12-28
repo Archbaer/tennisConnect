@@ -34,7 +34,7 @@
       </ul>
     </div>
     {#if onsafety}
-      <button class="club-safety" type="button" onclick={onsafety} aria-label={`Safety options for ${player.display_name}`}>Flag</button>
+      <button class="club-safety" type="button" onclick={onsafety} aria-label={`Safety options for ${player.display_name}`}>Safety</button>
     {/if}
   </header>
 
@@ -86,7 +86,7 @@
   .badge { display: inline-block; padding: 0.25rem 0.55rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.74rem; font-weight: 800; background: var(--surface-2); }
   .badge.skill { background: var(--ball-face); color: var(--ball-ink); }
   .club-badges { margin-top: 0.4rem; }
-  .club-safety { min-height: var(--tap); min-width: var(--tap); border: 1px solid var(--line); border-radius: 50%; background: transparent; font-size: 0.7rem; }
+  .club-safety { min-height: var(--tap); min-width: var(--tap); border: 1px solid var(--line); border-radius: 50%; background: var(--surface-2); color: var(--ink); font-size: 0.7rem; font-weight: 700; }
   .club-availability { padding: 0.85rem; border: 2px solid var(--court-deep); border-radius: var(--radius-card); background: var(--court-deep); color: var(--on-court, #fff); }
   .club-availability h3 { margin: 0; color: var(--ball); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; }
   .club-next { margin: 0.35rem 0 0.6rem; font-size: 1.05rem; font-weight: 800; }
@@ -101,8 +101,8 @@
   .club-empty, .club-bio { margin: 0; font-size: 0.86rem; }
   .club-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
   .club-actions .btn { min-height: var(--tap); padding-inline: 0.4rem; font-weight: 800; }
-  .club-pass { background: var(--danger); color: #fff; }
-  .club-like { background: var(--success); color: #fff; }
+  .club-pass { background: #8f1d14; color: #fff; }
+  .club-like { background: #0b5a34; color: #fff; }
   .club-view { border: 2px solid var(--court-deep); }
   @media (max-width: 360px) {
     .club-card { padding: 0.8rem; }

@@ -11,7 +11,6 @@ const signedInPages = [
   { path: '/settings', heading: 'Settings' },
   { path: '/profile/edit', heading: 'Edit profile' },
   { path: '/profile/play-times', heading: 'Play times' },
-  { path: '/profile/photos', heading: 'Photos' },
   { path: '/account/export', heading: 'Download your data' },
   { path: '/account/delete', heading: 'Delete account' },
   { path: '/onboarding', heading: 'Build your player card' },

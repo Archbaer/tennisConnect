@@ -189,7 +189,7 @@ test('toast announces a sent match request and can be dismissed', async ({ page 
   await page.goto('/discover');
   await expect(page.getByRole('heading', { name: 'Priya, 32' })).toBeVisible();
 
-  await page.getByRole('button', { name: "I'd play" }).click();
+  await page.getByRole('button', { name: 'Like' }).click();
 
   const toaster = page.locator('.toaster');
   await expect(toaster).toHaveAttribute('role', 'status');
