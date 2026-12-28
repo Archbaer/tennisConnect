@@ -60,11 +60,11 @@ import Icon from '#lib/Icon.svelte';
     acting = true;
     error = '';
     try {
-      const result = await apiJSON<{ matched: boolean; match_id?: string }>('/api/v1/reactions', {
+      const result = await apiJSON<{ outcome: string; match_id?: string }>('/api/v1/reactions', {
         method: 'POST',
-        body: JSON.stringify({ target_id: detail.player.player_id, action })
+        body: JSON.stringify({ target_id: detail.player.player_id, action, source: 'discover' })
       });
-      if (result.matched && result.match_id) {
+      if (result.outcome === 'matched' && result.match_id) {
         noteMatchCreated();
         showToast("It's a match!", { announce: false });
         await goto(`/matches/${result.match_id}/new`);
@@ -115,10 +115,10 @@ import Icon from '#lib/Icon.svelte';
     <article class="media-card" aria-labelledby="detail-name">
       <div class="media-frame">
         <div class="media-fallback" aria-hidden="true"><span>{initials(detail.player.display_name)}</span></div>
-        {#if detail.player.photo_urls.length}
+        {#if detail.player.avatar_url || detail.player.photo_urls?.length}
           <img
-            src={detail.player.photo_urls[0]}
-            alt={`${detail.player.display_name}'s photo`}
+            src={detail.player.avatar_url || detail.player.photo_urls?.[0]}
+            alt={`${detail.player.display_name}'s portrait`}
             decoding="async"
             width={1600}
             height={1200}

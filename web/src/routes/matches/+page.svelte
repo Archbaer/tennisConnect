@@ -122,7 +122,7 @@ import Icon from '#lib/Icon.svelte';
                   </td>
                   <td data-label="Player">
                     <a class="match-person" href={`/matches/${match.match_id}`}>
-                      <Avatar name={match.display_name} src={match.photo_urls[0] ?? ''} decorative />
+                      <Avatar name={match.display_name} src={match.avatar_url ?? match.photo_urls?.[0] ?? ''} decorative />
                       <span class="match-copy">
                         <strong>{match.display_name}</strong>
                       </span>

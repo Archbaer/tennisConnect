@@ -138,7 +138,7 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
 
     <header class="page-head">
       <div class="match-head">
-        <Avatar name={match.display_name} src={match.photo_urls[0] ?? ''} size="md" decorative />
+        <Avatar name={match.display_name} src={match.avatar_url ?? match.photo_urls?.[0] ?? ''} size="md" decorative />
         <div>
           <p class="kicker">Mutual match</p>
           <h1 class="mb-1">{match.display_name}</h1>
@@ -160,9 +160,9 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
         <p class="kpi-delta">{match.has_instagram ? 'Handle available on request' : 'Not added'}</p>
       </article>
       <article class="kpi">
-        <h2 class="kpi-label">Photos</h2>
-        <p class="kpi-value">{match.photo_urls.length}</p>
-        <p class="kpi-delta">Approved photos</p>
+        <h2 class="kpi-label">Portrait</h2>
+        <p class="kpi-value">1</p>
+        <p class="kpi-delta">Preset identity</p>
       </article>
       <article class="kpi">
         <h2 class="kpi-label">Matched</h2>
@@ -171,20 +171,18 @@ match = await apiJSON<Match>(`/api/v1/matches/${matchID}`);
       </article>
     </section>
 
-    {#if match.photo_urls.length}
+    {#if match.avatar_url}
       <div class="photo-grid">
-        {#each match.photo_urls as url, index}
-          <img
-            class="photo"
-            src={url}
-            alt={`${match.display_name}, photo ${index + 1}`}
-            loading="lazy"
-            decoding="async"
-            width={800}
-            height={600}
-            onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
-          />
-        {/each}
+        <img
+          class="photo"
+          src={match.avatar_url}
+          alt={`${match.display_name}'s portrait`}
+          loading="lazy"
+          decoding="async"
+          width={800}
+          height={600}
+          onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
+        />
       </div>
     {/if}
 

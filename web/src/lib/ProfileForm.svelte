@@ -18,6 +18,7 @@
   ];
 
   let form: Profile = {
+    avatar_id: initial?.avatar_id ?? 'portrait-01',
     display_name: initial?.display_name ?? '',
     gender: initial?.gender ?? 'woman',
     skill_level: initial?.skill_level ?? 'intermediate',
@@ -72,6 +73,11 @@
         method: 'PUT',
         body: JSON.stringify({
           ...form,
+          avatar_id: form.avatar_id || initial?.avatar_id || 'portrait-01',
+          racquets: (initial?.racquets ?? []).map((racquet) => ({
+            racquet_id: racquet.id,
+            preferred: racquet.preferred
+          })),
           ranking: form.ranking || null,
           competitiveness: form.competitiveness || null,
           format: form.format || null,
