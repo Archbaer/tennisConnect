@@ -1,13 +1,14 @@
 <script lang="ts">
 import Icon from '#lib/Icon.svelte';
   import { onMount, tick } from 'svelte';
-  import { goto } from '$app/navigation';
-  import { ApiError, apiJSON, type DiscoveryCard } from '#lib/api';
+  import { ApiError, apiJSON, type DiscoveryCard, type ReactionOutcome } from '#lib/api';
   import ClubCard from '#lib/ClubCard.svelte';
   import LoadingSkeleton from '#lib/LoadingSkeleton.svelte';
   import { noteMatchCreated } from '#lib/matchState';
   import { online } from '#lib/offline';
   import { loadRadius, saveRadius } from '#lib/preferences';
+  import ReactionScene from '#lib/reaction/ReactionScene.svelte';
+  import { reactionPresentation } from '#lib/reactionOutcome';
   import SafetyDialog from '#lib/SafetyDialog.svelte';
   import { showToast } from '#lib/toasts';
 
@@ -20,6 +21,7 @@ import Icon from '#lib/Icon.svelte';
   let acting: string | null = null;
   let safetyTarget: DiscoveryCard | null = null;
   let safety: SafetyDialog;
+  let reactionScene: ReactionScene;
 
   $: card = cards[0];
 
@@ -55,15 +57,18 @@ import Icon from '#lib/Icon.svelte';
     acting = targetID;
     error = '';
     try {
-      const result = await apiJSON<{ outcome: string; match_id?: string }>('/api/v1/reactions', {
+      const result = await apiJSON<{ outcome: ReactionOutcome; match_id?: string }>('/api/v1/reactions', {
         method: 'POST',
         body: JSON.stringify({ target_id: targetID, action, source: 'discover' })
       });
       advance(targetID);
-      if (result.outcome === 'matched' && result.match_id) {
-        noteMatchCreated();
-        showToast("It's a match!", { announce: false });
-        await goto(`/matches/${result.match_id}/new`);
+      const presentation = reactionPresentation(result.outcome, 'discover');
+      if (presentation) {
+        if (result.outcome === 'matched') noteMatchCreated();
+        await reactionScene.play(presentation);
+        const next = cards[0];
+        const target = next ? document.getElementById(`name-${next.player.player_id}`) : document.querySelector('h1');
+        target?.focus({ preventScroll: true });
       } else {
         showToast(action === 'like' ? 'Match request sent.' : 'Pass saved.');
       }
@@ -181,6 +186,7 @@ import Icon from '#lib/Icon.svelte';
     {/if}
   {/if}
 
+  <ReactionScene bind:this={reactionScene} />
   <SafetyDialog
     bind:this={safety}
     targetId={safetyTarget?.player.player_id ?? ''}
