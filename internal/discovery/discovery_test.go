@@ -2,22 +2,17 @@ package discovery
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"tennisconnect/internal/safety"
 	"tennisconnect/internal/testutil"
@@ -36,11 +31,6 @@ type slotFixture struct {
 	start, end string
 }
 
-type photoFixture struct {
-	order  int
-	status string
-}
-
 type viewerFixture struct {
 	name         string
 	gender       string
@@ -53,7 +43,6 @@ type viewerFixture struct {
 	lastActive   string
 	withProfile  bool
 	withLocation bool
-	photoStatus  string
 	slots        []slotFixture
 }
 
@@ -70,7 +59,6 @@ func defaultViewer(name string) viewerFixture {
 		lastActive:   "now()",
 		withProfile:  true,
 		withLocation: true,
-		photoStatus:  "approved",
 		slots:        []slotFixture{{weekday: 2, start: "18:00", end: "21:00"}},
 	}
 }
@@ -91,7 +79,6 @@ type candidateFixture struct {
 	homeMetres   float64
 	travelMetres *float64
 	travelExpiry string
-	photos       []photoFixture
 	slots        []slotFixture
 	bio          string
 }
@@ -110,7 +97,6 @@ func defaultCandidate(name string) candidateFixture {
 		withProfile:  true,
 		withLocation: true,
 		homeMetres:   0,
-		photos:       []photoFixture{{order: 1, status: "approved"}},
 		slots:        []slotFixture{{weekday: 2, start: "18:00", end: "21:00"}},
 		bio:          "Hello",
 	}
@@ -175,14 +161,6 @@ func insertTravelAt(t *testing.T, userID string, metres float64, expiry string) 
 	mustExec(t, query, userID, londonLongitude, londonLatitude, metres)
 }
 
-func insertPhotoRow(t *testing.T, userID string, order int, status string) {
-	t.Helper()
-	mustExec(t, `
-		INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
-		VALUES ($1, $2, $3, $4)`,
-		userID, fmt.Sprintf("photos/%s/%d", userID, order), order, status)
-}
-
 func addViewer(t *testing.T, fixture viewerFixture) string {
 	t.Helper()
 	userID := insertUserRow(t, fixture.name, fixture.birthDate, fixture.lastActive, false)
@@ -192,9 +170,6 @@ func addViewer(t *testing.T, fixture viewerFixture) string {
 	}
 	if fixture.withLocation {
 		insertHomeAt(t, userID, 0)
-	}
-	if fixture.photoStatus != "" {
-		insertPhotoRow(t, userID, 1, fixture.photoStatus)
 	}
 	return userID
 }
@@ -216,60 +191,41 @@ func addCandidate(t *testing.T, fixture candidateFixture) string {
 			insertTravelAt(t, userID, *fixture.travelMetres, expiry)
 		}
 	}
-	for _, photo := range fixture.photos {
-		insertPhotoRow(t, userID, photo.order, photo.status)
-	}
 	return userID
-}
-
-type presignCall struct {
-	key      string
-	duration time.Duration
-}
-
-type fakePresigner struct {
-	mu      sync.Mutex
-	calls   []presignCall
-	fail    map[string]bool
-	counter int
-}
-
-func newFakePresigner() *fakePresigner {
-	return &fakePresigner{fail: map[string]bool{}}
-}
-
-func (f *fakePresigner) PresignGet(_ context.Context, key string, duration time.Duration) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, presignCall{key: key, duration: duration})
-	if f.fail[key] {
-		return "", errors.New("presign failed")
-	}
-	f.counter++
-	return fmt.Sprintf("https://tennisconnect-photos.s3.eu-west-2.amazonaws.com/photos/photo-%d?X-Amz-Expires=300&X-Amz-Signature=sig", f.counter), nil
-}
-
-func (f *fakePresigner) recordedCalls() []presignCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]presignCall(nil), f.calls...)
 }
 
 type card struct {
 	Player struct {
-		PlayerID        string      `json:"player_id"`
-		DisplayName     string      `json:"display_name"`
-		Age             int         `json:"age"`
-		Gender          string      `json:"gender"`
-		SkillLevel      string      `json:"skill_level"`
-		Bio             string      `json:"bio"`
-		PlaySummary     string      `json:"play_summary"`
-		PhotoURLs       []string    `json:"photo_urls"`
-		DistanceMiles   int         `json:"distance_miles"`
-		Shared          []slotLabel `json:"shared_availability"`
-		Availability    []slotLabel `json:"availability"`
-		Competitiveness string      `json:"competitiveness"`
-		Format          string      `json:"format"`
+		PlayerID    string `json:"player_id"`
+		DisplayName string `json:"display_name"`
+		Age         int    `json:"age"`
+		Gender      string `json:"gender"`
+		SkillLevel  string `json:"skill_level"`
+		Bio         string `json:"bio"`
+		PlaySummary string `json:"play_summary"`
+		AvatarID    string `json:"avatar_id"`
+		AvatarURL   string `json:"avatar_url"`
+		AvatarLabel string `json:"avatar_label"`
+		Racquets    []struct {
+			ID        string `json:"id"`
+			Brand     string `json:"brand"`
+			Model     string `json:"model"`
+			IconURL   string `json:"icon_url"`
+			Preferred bool   `json:"preferred"`
+		} `json:"racquets"`
+		DistanceMiles    int         `json:"distance_miles"`
+		Shared           []slotLabel `json:"shared_availability"`
+		Availability     []slotLabel `json:"availability"`
+		NextAvailability *struct {
+			Weekday int    `json:"weekday"`
+			Start   string `json:"start"`
+			End     string `json:"end"`
+			Date    string `json:"date"`
+		} `json:"next_availability"`
+		Competitiveness    string `json:"competitiveness"`
+		Format             string `json:"format"`
+		ReliabilityPlayed  int    `json:"reliability_played"`
+		ReliabilityNoShows int    `json:"reliability_no_shows"`
 	} `json:"player"`
 }
 
@@ -278,10 +234,9 @@ type discoveryPage struct {
 	NextCursor *string `json:"next_cursor"`
 }
 
-func newDiscoveryService(t *testing.T) (*Service, *fakePresigner) {
+func newDiscoveryService(t *testing.T) *Service {
 	t.Helper()
-	presigner := newFakePresigner()
-	return &Service{DB: testutil.DB, Presigner: presigner}, presigner
+	return &Service{DB: testutil.DB}
 }
 
 func fetchPage(t *testing.T, service *Service, viewerID, query string) (*httptest.ResponseRecorder, discoveryPage) {
@@ -347,7 +302,7 @@ func effectiveMiles(t *testing.T, viewerID, candidateID string) int {
 
 func TestDiscoveryViewerEligibility(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 
 	noProfile := defaultViewer("no-profile")
 	noProfile.withProfile = false
@@ -363,18 +318,9 @@ func TestDiscoveryViewerEligibility(t *testing.T) {
 		t.Fatalf("no area = %d %s", response.Code, response.Body.String())
 	}
 
-	noPhoto := defaultViewer("no-photo")
-	noPhoto.photoStatus = ""
-	noPhotoID := addViewer(t, noPhoto)
-	if response, _ := fetchPage(t, service, noPhotoID, ""); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "one photo must be approved") {
-		t.Fatalf("no photo = %d %s", response.Code, response.Body.String())
-	}
-
-	pendingPhoto := defaultViewer("pending-photo")
-	pendingPhoto.photoStatus = "pending"
-	pendingPhotoID := addViewer(t, pendingPhoto)
-	if response, _ := fetchPage(t, service, pendingPhotoID, ""); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "one photo must be approved") {
-		t.Fatalf("pending photo = %d %s", response.Code, response.Body.String())
+	withoutPhotoID := addViewer(t, defaultViewer("no-photo"))
+	if response, _ := fetchPage(t, service, withoutPhotoID, ""); response.Code != http.StatusOK {
+		t.Fatalf("viewer without uploaded photo = %d %s", response.Code, response.Body.String())
 	}
 
 	idle := defaultViewer("idle-viewer")
@@ -387,13 +333,11 @@ func TestDiscoveryViewerEligibility(t *testing.T) {
 
 func TestDiscoveryCandidateEligibility(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	addCandidate(t, defaultCandidate("eligible"))
-	pendingOnly := defaultCandidate("pending-only")
-	pendingOnly.photos = []photoFixture{{order: 1, status: "pending"}}
-	addCandidate(t, pendingOnly)
+	addCandidate(t, defaultCandidate("without-photo"))
 	noLocation := defaultCandidate("no-location")
 	noLocation.withLocation = false
 	addCandidate(t, noLocation)
@@ -412,9 +356,6 @@ func TestDiscoveryCandidateEligibility(t *testing.T) {
 	birthday := defaultCandidate("birthday")
 	birthday.birthDate = "(current_date - interval '18 years')::date"
 	addCandidate(t, birthday)
-	approvedPlusPending := defaultCandidate("approved-plus-pending")
-	approvedPlusPending.photos = []photoFixture{{order: 1, status: "approved"}, {order: 2, status: "pending"}}
-	addCandidate(t, approvedPlusPending)
 	noProfile := defaultCandidate("no-profile-candidate")
 	noProfile.withProfile = false
 	addCandidate(t, noProfile)
@@ -444,12 +385,12 @@ func TestDiscoveryCandidateEligibility(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
 	names := cardNames(page)
-	for _, expected := range []string{"eligible", "birthday", "approved-plus-pending", "travelling", "expired-travel", "exact-expiry"} {
+	for _, expected := range []string{"eligible", "without-photo", "birthday", "travelling", "expired-travel", "exact-expiry"} {
 		if !contains(names, expected) {
 			t.Fatalf("expected %q in %v", expected, names)
 		}
 	}
-	for _, excluded := range []string{"pending-only", "no-location", "no-availability", "deleted", "idle", "underage", "no-profile-candidate"} {
+	for _, excluded := range []string{"no-location", "no-availability", "deleted", "idle", "underage", "no-profile-candidate"} {
 		if contains(names, excluded) {
 			t.Fatalf("excluded candidate %q was returned in %v", excluded, names)
 		}
@@ -507,7 +448,7 @@ func TestDiscoveryFilters(t *testing.T) {
 	for _, test := range genderCases {
 		t.Run(test.name, func(t *testing.T) {
 			testutil.ResetTables(t)
-			service, _ := newDiscoveryService(t)
+			service := newDiscoveryService(t)
 			viewer := defaultViewer("viewer")
 			viewer.gender = test.viewerGender
 			viewer.genderPref = test.viewerPref
@@ -531,7 +472,7 @@ func TestDiscoveryFilters(t *testing.T) {
 
 	t.Run("age ranges both ways", func(t *testing.T) {
 		testutil.ResetTables(t)
-		service, _ := newDiscoveryService(t)
+		service := newDiscoveryService(t)
 		viewer := defaultViewer("viewer")
 		viewer.birthDate = "(current_date - interval '30 years')::date"
 		viewer.minAge = 25
@@ -566,7 +507,7 @@ func TestDiscoveryFilters(t *testing.T) {
 
 	t.Run("leap day and 120 boundary", func(t *testing.T) {
 		testutil.ResetTables(t)
-		service, _ := newDiscoveryService(t)
+		service := newDiscoveryService(t)
 		viewer := defaultViewer("viewer")
 		viewer.birthDate = "(current_date - interval '30 years')::date"
 		viewerID := addViewer(t, viewer)
@@ -615,7 +556,7 @@ func TestDiscoveryFilters(t *testing.T) {
 	for _, test := range skillCases {
 		t.Run("skill "+test.name, func(t *testing.T) {
 			testutil.ResetTables(t)
-			service, _ := newDiscoveryService(t)
+			service := newDiscoveryService(t)
 			viewer := defaultViewer("viewer")
 			viewer.skill = "intermediate"
 			viewer.tolerance = test.viewerTol
@@ -658,7 +599,7 @@ func TestDiscoveryFilters(t *testing.T) {
 	for _, test := range availabilityCases {
 		t.Run("availability "+test.name, func(t *testing.T) {
 			testutil.ResetTables(t)
-			service, _ := newDiscoveryService(t)
+			service := newDiscoveryService(t)
 			viewerID := addViewer(t, defaultViewer("viewer"))
 			candidate := defaultCandidate("candidate")
 			candidate.slots = test.slots
@@ -705,7 +646,7 @@ func TestPlaySummary(t *testing.T) {
 
 func TestDiscoveryRadiusAndDistance(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	distances := []struct {
@@ -813,7 +754,7 @@ func decodeCursor(t *testing.T, cursor string) (int, string, int) {
 
 func TestDiscoveryPagination(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	idByName := make(map[string]string, 25)
@@ -866,7 +807,7 @@ func TestDiscoveryPagination(t *testing.T) {
 
 	// Keyset across a whole-mile boundary.
 	testutil.ResetTables(t)
-	service, _ = newDiscoveryService(t)
+	service = newDiscoveryService(t)
 	viewerID = addViewer(t, defaultViewer("viewer"))
 	for index := range 22 {
 		candidate := defaultCandidate(fmt.Sprintf("bucket-three-%02d", index))
@@ -925,17 +866,14 @@ func TestDiscoveryPagination(t *testing.T) {
 
 func TestDiscoverySnapshotAndConcurrentEdits(t *testing.T) {
 	testutil.ResetTables(t)
-	service, presigner := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 	firstID := addCandidate(t, defaultCandidate("first"))
 	addCandidate(t, defaultCandidate("second"))
 
 	var hookErr error
 	service.afterCandidates = func() {
-		if _, err := testutil.DB.Exec("UPDATE photos SET moderation_status = 'rejected' WHERE owner_id = $1", firstID); err != nil {
-			hookErr = err
-		}
-		if _, err := testutil.DB.Exec("UPDATE profiles SET display_name = 'renamed' WHERE user_id = $1", firstID); err != nil {
+		if _, err := testutil.DB.Exec("UPDATE profiles SET avatar_id = 'portrait-02', display_name = 'renamed' WHERE user_id = $1", firstID); err != nil {
 			hookErr = err
 		}
 	}
@@ -946,12 +884,9 @@ func TestDiscoverySnapshotAndConcurrentEdits(t *testing.T) {
 	if hookErr != nil {
 		t.Fatalf("hook: %v", hookErr)
 	}
-	if len(presigner.recordedCalls()) == 0 {
-		t.Fatal("repeatable-read page did not presign a photo that changed after the candidate query")
-	}
 	card := cardByName(t, page, "first")
-	if len(card.Player.PhotoURLs) == 0 {
-		t.Fatal("page lost the photo that changed mid-page")
+	if card.Player.AvatarID != "portrait-01" || card.Player.AvatarURL != "/avatars/portrait-01.svg" {
+		t.Fatalf("repeatable-read page mixed avatar after candidate query: %#v", card.Player)
 	}
 	if contains(cardNames(page), "renamed") {
 		t.Fatal("page mixed profile versions")
@@ -965,105 +900,9 @@ func TestDiscoverySnapshotAndConcurrentEdits(t *testing.T) {
 	}
 }
 
-func TestDiscoveryPhotoURLs(t *testing.T) {
-	testutil.ResetTables(t)
-	service, presigner := newDiscoveryService(t)
-	viewerID := addViewer(t, defaultViewer("viewer"))
-	candidate := defaultCandidate("photographer")
-	candidate.photos = []photoFixture{
-		{order: 3, status: "approved"},
-		{order: 1, status: "approved"},
-		{order: 2, status: "approved"},
-	}
-	candidateID := addCandidate(t, candidate)
-
-	response, page := fetchPage(t, service, viewerID, "")
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d", response.Code)
-	}
-	card := cardByName(t, page, "photographer")
-	if card.Player.PlayerID != candidateID {
-		t.Fatalf("player_id = %q, want %q", card.Player.PlayerID, candidateID)
-	}
-	if len(card.Player.PhotoURLs) != 3 {
-		t.Fatalf("photo URLs = %d, want 3", len(card.Player.PhotoURLs))
-	}
-	calls := presigner.recordedCalls()
-	if len(calls) != 3 {
-		t.Fatalf("presign calls = %d, want 3", len(calls))
-	}
-	for index, call := range calls {
-		if call.duration != 5*time.Minute {
-			t.Fatalf("presign duration = %v", call.duration)
-		}
-		if want := fmt.Sprintf("photos/%s/%d", candidateID, index+1); call.key != want {
-			t.Fatalf("presign key[%d] = %q, want %q", index, call.key, want)
-		}
-	}
-	for _, forbidden := range []string{"private-bucket"} {
-		if strings.Contains(response.Body.String(), forbidden) {
-			t.Fatalf("response exposed %q: %s", forbidden, response.Body.String())
-		}
-	}
-
-	// Pending and rejected rows never reach the presigner.
-	testutil.ResetTables(t)
-	service, presigner = newDiscoveryService(t)
-	viewerID = addViewer(t, defaultViewer("viewer"))
-	mixed := defaultCandidate("mixed")
-	mixed.photos = []photoFixture{
-		{order: 1, status: "approved"},
-		{order: 2, status: "pending"},
-		{order: 3, status: "rejected"},
-	}
-	mixedID := addCandidate(t, mixed)
-	response, _ = fetchPage(t, service, viewerID, "")
-	if response.Code != http.StatusOK {
-		t.Fatalf("mixed status = %d", response.Code)
-	}
-	calls = presigner.recordedCalls()
-	if len(calls) != 1 || calls[0].key != fmt.Sprintf("photos/%s/1", mixedID) {
-		t.Fatalf("presigned non-approved photos: %v", calls)
-	}
-
-	// One presign failure omits only that URL and logs generically.
-	testutil.ResetTables(t)
-	service, presigner = newDiscoveryService(t)
-	viewerID = addViewer(t, defaultViewer("viewer"))
-	failing := defaultCandidate("failing")
-	failing.photos = []photoFixture{{order: 1, status: "approved"}, {order: 2, status: "approved"}}
-	failingID := addCandidate(t, failing)
-	presigner.fail[fmt.Sprintf("photos/%s/1", failingID)] = true
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	response, page = fetchPage(t, service, viewerID, "")
-	if response.Code != http.StatusOK {
-		t.Fatalf("presign failure status = %d", response.Code)
-	}
-	if urls := cardByName(t, page, "failing").Player.PhotoURLs; len(urls) != 1 {
-		t.Fatalf("presign failure URLs = %v", urls)
-	}
-	if logs.String() == "" {
-		t.Fatal("presign failure not logged")
-	}
-	for _, forbidden := range []string{failingID, "private-bucket"} {
-		if strings.Contains(logs.String(), forbidden) {
-			t.Fatalf("presign log leaked %q: %s", forbidden, logs.String())
-		}
-	}
-
-	// No presigner means the endpoint fails closed.
-	service.Presigner = nil
-	if response, _ := fetchPage(t, service, viewerID, ""); response.Code != http.StatusServiceUnavailable {
-		t.Fatalf("nil presigner status = %d, want 503", response.Code)
-	}
-}
-
 func TestDiscoveryExcludesSelfAndDocumentsTask6Predicates(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 	addCandidate(t, defaultCandidate("other"))
 
@@ -1108,7 +947,7 @@ func stripComments(source string) string {
 
 func TestDiscoveryPrivacyScan(t *testing.T) {
 	testutil.ResetTables(t)
-	service, presigner := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 	for index := range 21 {
 		candidate := defaultCandidate(fmt.Sprintf("privacy-%02d", index))
@@ -1116,15 +955,6 @@ func TestDiscoveryPrivacyScan(t *testing.T) {
 		candidate.bio = "Hello"
 		addCandidate(t, candidate)
 	}
-	first := defaultCandidate("failing-photo")
-	first.photos = []photoFixture{{order: 1, status: "approved"}}
-	firstID := addCandidate(t, first)
-	presigner.fail[fmt.Sprintf("photos/%s/1", firstID)] = true
-
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
 
 	response, page := fetchPage(t, service, viewerID, "?radius=10&limit=20")
 	if response.Code != http.StatusOK {
@@ -1140,18 +970,14 @@ func TestDiscoveryPrivacyScan(t *testing.T) {
 	for _, forbidden := range []string{
 		"latitude", "longitude", "Latitude", "Longitude", "metres", "meters",
 		"private-bucket", "pk.", "51.5074", "-0.1278", "ranking",
+		"object_key", "photos/", "photo_urls",
 	} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("discovery response leaked %q: %s", forbidden, body)
 		}
 	}
-	if regexp.MustCompile(`\d+\.\d+`).MatchString(body) {
-		t.Fatalf("discovery response contains a decimal value: %s", body)
-	}
-	for _, forbidden := range []string{"private-bucket", "51.5074", "-0.1278", "pk."} {
-		if strings.Contains(logs.String(), forbidden) {
-			t.Fatalf("discovery log leaked %q: %s", forbidden, logs.String())
-		}
+	if regexp.MustCompile(`-?\d+\.\d+`).MatchString(body) {
+		t.Fatalf("discovery response contains a decimal coordinate-like value: %s", body)
 	}
 	miles, userID, radius := decodeCursor(t, *page.NextCursor)
 	if miles < 0 || miles > radius || radius != 10 || len(userID) != 36 {
@@ -1182,7 +1008,7 @@ func insertBlock(t *testing.T, blockerID, blockedID string) {
 
 func TestDiscoveryExcludesReactedTargets(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	liked := addCandidate(t, defaultCandidate("liked"))
@@ -1207,7 +1033,7 @@ func TestDiscoveryExcludesReactedTargets(t *testing.T) {
 
 func TestDiscoveryExcludesBlockedBothDirections(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	blockedByViewer := addCandidate(t, defaultCandidate("blockedByViewer"))
@@ -1232,7 +1058,7 @@ func TestDiscoveryExcludesBlockedBothDirections(t *testing.T) {
 
 func TestDiscoveryExcludesExistingMatches(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	matched := addCandidate(t, defaultCandidate("matched"))
@@ -1254,7 +1080,7 @@ func TestDiscoveryExcludesExistingMatches(t *testing.T) {
 
 func TestDiscoveryExclusionSurvivesPagination(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	first := addCandidate(t, defaultCandidate("first"))
@@ -1275,7 +1101,7 @@ func TestDiscoveryExclusionSurvivesPagination(t *testing.T) {
 
 func TestDiscoveryExclusionIsPerViewer(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerA := addViewer(t, defaultViewer("viewerA"))
 	viewerB := addViewer(t, defaultViewer("viewerB"))
 
@@ -1298,7 +1124,7 @@ func TestDiscoveryExclusionIsPerViewer(t *testing.T) {
 // TestDiscoveryExcludesBlockedBothDirections.
 func TestDiscoveryExclusionHoldsUnderConcurrentBlock(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 	candidateID := addCandidate(t, defaultCandidate("candidate"))
 
@@ -1326,15 +1152,32 @@ func TestDiscoveryExclusionHoldsUnderConcurrentBlock(t *testing.T) {
 
 type detailPayload struct {
 	Player struct {
-		PlayerID      string   `json:"player_id"`
-		DisplayName   string   `json:"display_name"`
-		Age           int      `json:"age"`
-		SkillLevel    string   `json:"skill_level"`
-		Bio           string   `json:"bio"`
-		PlaySummary   string   `json:"play_summary"`
-		DistanceMiles int      `json:"distance_miles"`
-		PhotoURLs     []string `json:"photo_urls"`
-		Availability  []struct {
+		PlayerID    string `json:"player_id"`
+		DisplayName string `json:"display_name"`
+		Age         int    `json:"age"`
+		SkillLevel  string `json:"skill_level"`
+		Bio         string `json:"bio"`
+		PlaySummary string `json:"play_summary"`
+		AvatarID    string `json:"avatar_id"`
+		AvatarURL   string `json:"avatar_url"`
+		AvatarLabel string `json:"avatar_label"`
+		Racquets    []struct {
+			ID        string `json:"id"`
+			Brand     string `json:"brand"`
+			Model     string `json:"model"`
+			IconURL   string `json:"icon_url"`
+			Preferred bool   `json:"preferred"`
+		} `json:"racquets"`
+		DistanceMiles    int `json:"distance_miles"`
+		NextAvailability *struct {
+			Weekday int    `json:"weekday"`
+			Start   string `json:"start"`
+			End     string `json:"end"`
+			Date    string `json:"date"`
+		} `json:"next_availability"`
+		ReliabilityPlayed  int `json:"reliability_played"`
+		ReliabilityNoShows int `json:"reliability_no_shows"`
+		Availability       []struct {
 			Weekday int    `json:"weekday"`
 			Start   string `json:"start"`
 			End     string `json:"end"`
@@ -1359,7 +1202,7 @@ func fetchDetail(t *testing.T, service *Service, viewerID, targetID, query strin
 
 func TestDiscoveryExcludesReportedTargets(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	reporter := addViewer(t, defaultViewer("reporter"))
 	other := addViewer(t, defaultViewer("other"))
 	target := addCandidate(t, defaultCandidate("target"))
@@ -1395,7 +1238,7 @@ func TestDiscoveryExcludesReportedTargets(t *testing.T) {
 
 func TestReportThroughAPIHidesTargetOnReload(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	reporter := addViewer(t, defaultViewer("reporter"))
 	target := addCandidate(t, defaultCandidate("target"))
 	if _, page := fetchPage(t, service, reporter, "?radius=10&limit=50"); !contains(cardNames(page), "target") {
@@ -1424,7 +1267,7 @@ func TestReportThroughAPIHidesTargetOnReload(t *testing.T) {
 
 func TestDiscoveryDetailReturnsFullVisibleCard(t *testing.T) {
 	testutil.ResetTables(t)
-	service, presigner := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 	candidate := defaultCandidate("detail-candidate")
 	candidate.homeMetres = 2.2 * mileMetres
@@ -1433,8 +1276,10 @@ func TestDiscoveryDetailReturnsFullVisibleCard(t *testing.T) {
 		{weekday: 2, start: "18:00", end: "21:00"},
 		{weekday: 4, start: "19:00", end: "20:30"},
 	}
-	candidate.photos = []photoFixture{{order: 1, status: "approved"}, {order: 2, status: "approved"}}
 	candidateID := addCandidate(t, candidate)
+	mustExec(t, `
+		INSERT INTO profile_racquets (profile_id, racquet_id, preferred, display_order)
+		VALUES ($1, 'wilson-blade-98', true, 1), ($1, 'yonex-ezone-98', false, 2)`, candidateID)
 
 	response, payload := fetchDetail(t, service, viewerID, candidateID, "?radius=10")
 	if response.Code != http.StatusOK {
@@ -1443,23 +1288,26 @@ func TestDiscoveryDetailReturnsFullVisibleCard(t *testing.T) {
 	if payload.Player.PlayerID != candidateID || payload.Player.DisplayName != "detail-candidate" {
 		t.Fatalf("detail player = %+v", payload.Player)
 	}
-	if payload.Player.Bio != "Hello" || len(payload.Player.PhotoURLs) != 2 {
-		t.Fatalf("detail bio/photos = %q %v", payload.Player.Bio, payload.Player.PhotoURLs)
+	if payload.Player.Bio != "Hello" || payload.Player.AvatarURL != "/avatars/portrait-01.svg" {
+		t.Fatalf("detail bio/avatar = %q %q", payload.Player.Bio, payload.Player.AvatarURL)
+	}
+	if len(payload.Player.Racquets) != 2 || !payload.Player.Racquets[0].Preferred || payload.Player.Racquets[0].Brand != "Wilson" || payload.Player.Racquets[1].ID != "yonex-ezone-98" {
+		t.Fatalf("detail racquets = %+v", payload.Player.Racquets)
 	}
 	if len(payload.Player.Availability) != 2 || payload.Player.Availability[0].End != "21:00" {
 		t.Fatalf("detail availability = %+v", payload.Player.Availability)
 	}
-	if len(presigner.recordedCalls()) != 2 {
-		t.Fatalf("presign calls = %d, want 2", len(presigner.recordedCalls()))
+	if payload.Player.NextAvailability == nil || payload.Player.NextAvailability.Start != "18:00" {
+		t.Fatalf("detail next availability = %+v", payload.Player.NextAvailability)
 	}
-	if strings.Contains(response.Body.String(), "@") {
-		t.Fatal("detail response contains an email-like value")
+	if strings.Contains(response.Body.String(), "@") || strings.Contains(response.Body.String(), "object_key") || strings.Contains(response.Body.String(), "photo_urls") {
+		t.Fatal("detail response contains private or legacy field")
 	}
 }
 
 func TestDiscoveryDetailHidesEveryInvisibleState(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	visibleID := addCandidate(t, defaultCandidate("visible"))
@@ -1469,9 +1317,7 @@ func TestDiscoveryDetailHidesEveryInvisibleState(t *testing.T) {
 	deleted := defaultCandidate("deleted")
 	deleted.deleted = true
 	deletedID := addCandidate(t, deleted)
-	pending := defaultCandidate("pending")
-	pending.photos = []photoFixture{{order: 1, status: "pending"}}
-	pendingID := addCandidate(t, pending)
+	withoutPhotoID := addCandidate(t, defaultCandidate("without-photo"))
 	far := defaultCandidate("far")
 	far.homeMetres = 20 * mileMetres
 	farID := addCandidate(t, far)
@@ -1494,7 +1340,6 @@ func TestDiscoveryDetailHidesEveryInvisibleState(t *testing.T) {
 		{name: "passed", target: passedID, query: "?radius=10"},
 		{name: "matched", target: matchedID, query: "?radius=10"},
 		{name: "deleted", target: deletedID, query: "?radius=10"},
-		{name: "pending photo", target: pendingID, query: "?radius=10"},
 		{name: "out of radius", target: farID, query: "?radius=5"},
 		{name: "unknown", target: "00000000-0000-4000-8000-000000000001", query: "?radius=10"},
 	}
@@ -1509,6 +1354,9 @@ func TestDiscoveryDetailHidesEveryInvisibleState(t *testing.T) {
 
 	if response, _ := fetchDetail(t, service, viewerID, visibleID, "?radius=10"); response.Code != http.StatusOK {
 		t.Fatalf("visible target returned %d", response.Code)
+	}
+	if response, _ := fetchDetail(t, service, viewerID, withoutPhotoID, "?radius=10"); response.Code != http.StatusOK {
+		t.Fatalf("target without uploaded photo returned %d, want 200", response.Code)
 	}
 }
 
@@ -1545,7 +1393,7 @@ func TestAvailabilityLabels(t *testing.T) {
 
 func TestDiscoveryCardLabelsSharedAvailability(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewer := defaultViewer("viewer")
 	viewerID := addViewer(t, viewer)
 	candidate := defaultCandidate("candidate")
@@ -1569,14 +1417,18 @@ func TestDiscoveryCardLabelsSharedAvailability(t *testing.T) {
 			t.Fatalf("availability[%d] = %v, want %v", i, card.Player.Availability[i], want)
 		}
 	}
-	if body := response.Body.String(); strings.Contains(body, "19:00") || strings.Contains(body, "09:00") {
-		t.Fatalf("payload leaks exact slot times: %s", body)
+	if card.Player.NextAvailability == nil || card.Player.NextAvailability.Weekday != 2 ||
+		card.Player.NextAvailability.Start != "19:00" || card.Player.NextAvailability.End != "20:00" {
+		t.Fatalf("next_availability = %+v, want Tue 19:00-20:00", card.Player.NextAvailability)
+	}
+	if body := response.Body.String(); strings.Contains(body, "09:00") || strings.Contains(body, `"start":"18:00"`) || !regexp.MustCompile(`"date":"\d{4}-\d{2}-\d{2}"`).MatchString(body) {
+		t.Fatalf("payload exact availability outside approved next window: %s", body)
 	}
 }
 
 func TestDiscoveryCardPlayStyleFields(t *testing.T) {
 	testutil.ResetTables(t)
-	service, _ := newDiscoveryService(t)
+	service := newDiscoveryService(t)
 	viewerID := addViewer(t, defaultViewer("viewer"))
 
 	styled := defaultCandidate("styled")

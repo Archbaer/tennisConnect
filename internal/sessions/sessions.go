@@ -417,6 +417,60 @@ func (s *Service) ReportOutcome(w http.ResponseWriter, r *http.Request, userID s
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type ReliabilityCount struct {
+	Played  int
+	NoShows int
+}
+
+// ReliabilityCountsMany batches confirmed outcome counts for a set of users
+// so discovery cards never issue one query per candidate.
+func ReliabilityCountsMany(ctx context.Context, db interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, userIDs []string) (map[string]ReliabilityCount, error) {
+	counts := make(map[string]ReliabilityCount, len(userIDs))
+	if len(userIDs) == 0 {
+		return counts, nil
+	}
+	rows, err := db.QueryContext(ctx, `
+		WITH requested AS (SELECT unnest($1::uuid[]) AS id),
+		played AS (
+			SELECT r.id, count(*) AS n
+			FROM requested r
+			JOIN matches m ON m.user_low = r.id OR m.user_high = r.id
+			JOIN play_sessions ps ON ps.match_id = m.id
+			WHERE EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'played' AND o.reporter_id = r.id)
+				AND EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'played' AND o.reporter_id <> r.id)
+			GROUP BY r.id
+		),
+		no_shows AS (
+			SELECT r.id, count(*) AS n
+			FROM requested r
+			JOIN matches m ON m.user_low = r.id OR m.user_high = r.id
+			JOIN play_sessions ps ON ps.match_id = m.id
+			WHERE EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'partner_no_show'
+					AND o.reporter_id = CASE WHEN m.user_low = r.id THEN m.user_high ELSE m.user_low END)
+				AND EXISTS (SELECT 1 FROM session_outcomes o WHERE o.session_id = ps.id AND o.outcome = 'i_cancelled' AND o.reporter_id = r.id)
+			GROUP BY r.id
+		)
+		SELECT r.id, coalesce(p.n, 0), coalesce(n.n, 0)
+		FROM requested r
+		LEFT JOIN played p ON p.id = r.id
+		LEFT JOIN no_shows n ON n.id = r.id`, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var count ReliabilityCount
+		if err := rows.Scan(&id, &count.Played, &count.NoShows); err != nil {
+			return nil, err
+		}
+		counts[id] = count
+	}
+	return counts, rows.Err()
+}
+
 // ReliabilityCounts derives confirmed counts from session outcomes:
 // played requires both parties to report "played"; a confirmed no-show
 // against userID requires the other party's "partner_no_show" plus
