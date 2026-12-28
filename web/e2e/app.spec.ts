@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
+import { cardFields, matchFields } from './fixtures';
+
 const card = {
   player: {
     player_id: '11111111-1111-4111-8111-111111111111',
@@ -10,7 +12,7 @@ const card = {
     skill_level: 'intermediate',
     bio: 'Tuesday evening rallies.',
     play_summary: 'Tue, Thu evenings',
-    photo_urls: [],
+    ...cardFields,
     distance_miles: 3
   }
 };
@@ -22,7 +24,7 @@ const match = {
   matched_at: new Date().toISOString(),
   has_instagram: false,
   revealed: false,
-  photo_urls: []
+  ...matchFields
 };
 
 test.beforeEach(async ({ page }) => {
@@ -52,9 +54,11 @@ test('discover shows a card and creates a mutual match', async ({ page }) => {
   await page.goto('/discover');
   await expect(page.getByRole('heading', { name: 'Priya, 32' })).toBeVisible();
   await page.getByRole('button', { name: 'Like' }).click();
-  await expect(page).toHaveURL(/\/matches\/22222222-2222-4222-8222-222222222222\/new$/);
-  await expect(page.getByRole('heading', { name: /you're both in/i })).toBeFocused();
-  await expect(page.getByRole('status').filter({ hasText: "It's a match. You and Priya both said yes." })).toBeVisible();
+  const scene = page.getByRole('dialog');
+  await expect(scene.getByRole('heading', { name: 'Match!' })).toBeVisible();
+  await expect(scene).toBeHidden({ timeout: 8000 });
+  await expect(page).toHaveURL(/\/discover$/);
+  await expect(page.getByRole('link', { name: 'Matches, new match' }).first()).toBeVisible();
 });
 
 test('new matches are marked in the list and tab', async ({ page }) => {
@@ -119,6 +123,7 @@ test('recovery screen offers recover and continue', async ({ page }) => {
 
 test('offline state is announced', async ({ page }) => {
   await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'light');
   await page.evaluate(() => window.dispatchEvent(new Event('offline')));
   await expect(page.getByRole('status').filter({ hasText: 'You are offline' })).toBeVisible();
 });

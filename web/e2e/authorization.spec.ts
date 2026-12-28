@@ -1,8 +1,11 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 
 import { tokens } from './auth';
+import { resetDatabase } from './database';
 
 // Tokens are generated per run and hashed into e2e/seed.sql.
+
+test.beforeEach(() => resetDatabase());
 
 async function useSession(context: BrowserContext, token: string) {
   await context.addCookies([

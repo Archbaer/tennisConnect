@@ -2,10 +2,12 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { tokens } from './auth';
+import { resetDatabase } from './database';
 
 const signedInPages = [
-  { path: '/', heading: /Find a real game/ },
+  { path: '/', heading: 'Players near you' },
   { path: '/discover', heading: 'Players near you' },
+  { path: '/likes', heading: 'Likes you' },
   { path: '/matches', heading: 'Matches' },
   { path: '/profile', heading: 'You' },
   { path: '/settings', heading: 'Settings' },
@@ -47,8 +49,15 @@ async function useTheme(page: Page, theme: 'light' | 'dark') {
   await expect(page.locator('html')).toHaveAttribute('data-bs-theme', theme);
 }
 
-async function assertNoSeriousViolations(page: Page, label: string) {
-  // Theme colours and page transitions animate; measure the settled frame.
+function nextControlKey(page: Page): string {
+  const webkitMac =
+    page.context().browser()?.browserType().name() === 'webkit' && process.platform === 'darwin';
+  // macOS WebKit mirrors Safari's full-keyboard-access chord; Linux WebKit and
+  // Chromium traverse every control with plain Tab.
+  return webkitMac ? 'Alt+Tab' : 'Tab';
+}
+
+async function assertNoSeriousViolations(page: Page, label: string) {  // Theme colours and page transitions animate; measure the settled frame.
   await page.evaluate(() =>
     Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined)))
   );
@@ -79,6 +88,7 @@ async function checkPageThemes(page: Page, path: string, heading: string | RegEx
 
 test.describe('signed-in axe coverage', () => {
   test.beforeEach(async ({ context }) => {
+    resetDatabase();
     await useSession(context);
   });
 
@@ -121,17 +131,18 @@ test.describe('signed-in axe coverage', () => {
 
 test.describe('keyboard and focus', () => {
   test.beforeEach(async ({ context }) => {
+    resetDatabase();
     await useSession(context);
   });
 
   test('skip link is first tab stop and moves focus into main', async ({ page }) => {
     await page.goto('/discover');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(nextControlKey(page));
     const focused = page.getByRole('link', { name: 'Skip to content' });
     await expect(focused).toBeFocused();
     await page.keyboard.press('Enter');
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(nextControlKey(page));
     const active = await page.evaluate(() => {
       const el = document.activeElement;
       return el ? { tag: el.tagName, inMain: !!el.closest('#main') } : null;
@@ -144,7 +155,7 @@ test.describe('keyboard and focus', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     const seen = new Set<string>();
     for (let i = 0; i < 12; i++) {
-      await page.keyboard.press('Tab');
+      await page.keyboard.press(nextControlKey(page));
       const info = await page.evaluate(() => {
         const el = document.activeElement;
         if (!el || el.tagName === 'BODY') return null;

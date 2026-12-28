@@ -4,12 +4,16 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { tokens } from './auth';
+import { resetDatabase } from './database';
 
 const MATCH_ID = '00000000-0000-4000-8000-000000000301';
 const MATCH_ID_2 = '00000000-0000-4000-8000-000000000302';
 const OPPONENT2_ID = '00000000-0000-4000-8000-000000000105';
 const SAFEWORD_A = 'alpha bravo charlie delta';
 const SAFEWORD_B = 'echo foxtrot golf hotel india';
+
+test.beforeEach(() => resetDatabase());
+test.afterEach(() => resetDatabase());
 
 async function useSession(context: BrowserContext, token: string) {
   await context.addCookies([

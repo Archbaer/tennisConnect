@@ -16,12 +16,12 @@ psql_local() {
   docker compose exec -T database psql --username=tennisconnect --dbname=tennisconnect "$@"
 }
 
-if ! psql_local -Atc "SELECT to_regclass('public.recovery_sessions') IS NOT NULL" | grep -q t; then
+if ! psql_local -Atc "SELECT to_regclass('public.profile_racquets') IS NOT NULL AND to_regclass('public.avatars') IS NOT NULL AND to_regclass('public.chat_evidence') IS NOT NULL" | grep -q t; then
   cat >&2 <<'EOF'
-The local database schema is stale. Apply the latest migrations first:
+The local database schema is stale. Apply the latest migrations first, for example:
 
   docker compose exec -T database psql --single-transaction --set=ON_ERROR_STOP=1 \
-    -U tennisconnect -d tennisconnect -f /docker-entrypoint-initdb.d/000009_recovery_sessions.sql
+    -U tennisconnect -d tennisconnect -f /docker-entrypoint-initdb.d/000024_identity_and_racquets.sql
 EOF
   exit 1
 fi
@@ -42,10 +42,10 @@ VALUES
   ('00000000-0000-4000-8000-000000000301', decode('01', 'hex'), decode(repeat('d1', 32), 'hex'), '1990-01-01', now(), now()),
   ('00000000-0000-4000-8000-000000000302', decode('02', 'hex'), decode(repeat('d2', 32), 'hex'), '1991-02-02', now(), now());
 
-INSERT INTO profiles (user_id, display_name, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
+INSERT INTO profiles (user_id, display_name, avatar_id, gender, skill_level, bio, gender_preference, min_age, max_age, skill_tolerance)
 VALUES
-  ('00000000-0000-4000-8000-000000000301', 'Dev Player', 'woman', 'intermediate', 'Local development player.', 'all', 18, 120, 1),
-  ('00000000-0000-4000-8000-000000000302', 'Navya', 'woman', 'intermediate', 'Local development candidate.', 'all', 18, 120, 1);
+  ('00000000-0000-4000-8000-000000000301', 'Dev Player', 'portrait-01', 'woman', 'intermediate', 'Local development player.', 'all', 18, 120, 1),
+  ('00000000-0000-4000-8000-000000000302', 'Navya', 'portrait-03', 'woman', 'intermediate', 'Local development candidate.', 'all', 18, 120, 1);
 
 INSERT INTO availability (profile_id, weekday, start_time, end_time)
 VALUES
@@ -59,10 +59,13 @@ VALUES
   ('00000000-0000-4000-8000-000000000301', 51.46, -0.16, 'Battersea'),
   ('00000000-0000-4000-8000-000000000302', 51.47, -0.15, 'Battersea');
 
-INSERT INTO photos (owner_id, object_key, display_order, moderation_status)
+INSERT INTO profile_racquets (profile_id, racquet_id, preferred, display_order)
 VALUES
-  ('00000000-0000-4000-8000-000000000301', 'dev/player-1', 1, 'approved'),
-  ('00000000-0000-4000-8000-000000000302', 'dev/candidate-1', 1, 'approved');
+  ('00000000-0000-4000-8000-000000000301', 'wilson-blade-98', true, 1),
+  ('00000000-0000-4000-8000-000000000302', 'yonex-ezone-98', true, 1);
+
+INSERT INTO reactions (actor_id, target_id, action)
+VALUES ('00000000-0000-4000-8000-000000000302', '00000000-0000-4000-8000-000000000301', 'like');
 
 INSERT INTO sessions (token_hash, user_id, expires_at)
 VALUES (decode(:'token_hash', 'hex'), '00000000-0000-4000-8000-000000000301', now() + interval '7 days');

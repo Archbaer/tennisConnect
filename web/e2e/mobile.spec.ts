@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { cardFields, identityFields, matchFields } from './fixtures';
+
 const player = {
   player_id: '11111111-1111-4111-8111-111111111111',
   display_name: 'Priya',
@@ -8,7 +10,7 @@ const player = {
   skill_level: 'intermediate',
   bio: 'Tuesday evening rallies.',
   play_summary: 'Tue, Thu evenings',
-  photo_urls: [],
+  ...cardFields,
   distance_miles: 3
 };
 
@@ -22,6 +24,7 @@ const profile = {
   min_age: 18,
   max_age: 120,
   skill_tolerance: 1,
+  ...identityFields,
   availability: [
     { weekday: 2, start: '18:00', end: '21:00' },
     { weekday: 4, start: '18:00', end: '20:00' }
@@ -38,7 +41,7 @@ const matches = [
     matched_at: new Date(Date.now() - 54 * 60_000).toISOString(),
     has_instagram: false,
     revealed: true,
-    photo_urls: []
+    ...matchFields
   },
   {
     match_id: '33333333-3333-4333-8333-333333333333',
@@ -47,7 +50,7 @@ const matches = [
     matched_at: new Date(Date.now() - 86400000).toISOString(),
     has_instagram: true,
     revealed: false,
-    photo_urls: []
+    ...matchFields
   }
 ];
 
@@ -58,7 +61,9 @@ async function mockSignedIn(page: Page) {
   await page.route('**/api/v1/discovery?**', (route) =>
     route.fulfill({ json: { cards: [{ player }], next_cursor: null } })
   );
-  await page.route('**/api/v1/photos', (route) => route.fulfill({ json: { photos: [] } }));
+  await page.route('**/api/v1/likes/incoming?**', (route) =>
+    route.fulfill({ json: { cards: [{ player }], next_cursor: null, pending_count: 1 } })
+  );
   await page.route('**/api/v1/location', (route) =>
     route.fulfill({ json: { area_label: 'Battersea' } })
   );
@@ -68,20 +73,21 @@ const screens = [
   { name: 'landing', path: '/', signedIn: false, heading: /find a real game/i },
   { name: 'dashboard', path: '/dashboard', signedIn: true, heading: 'Overview' },
   { name: 'discover', path: '/discover', signedIn: true, heading: 'Players near you' },
+  { name: 'likes', path: '/likes', signedIn: true, heading: 'Likes you' },
   { name: 'matches', path: '/matches', signedIn: true, heading: 'Matches' },
   { name: 'profile', path: '/profile', signedIn: true, heading: 'You' },
   { name: 'settings', path: '/settings', signedIn: true, heading: 'Settings' }
 ];
 
 for (const screen of screens) {
-  test(`@mobile ${screen.name} has no horizontal overflow at 360px and 390px`, async ({ page }) => {
+  test(`@mobile ${screen.name} has no horizontal overflow at 320px, 360px and 390px`, async ({ page }) => {
     if (screen.signedIn) {
       await mockSignedIn(page);
     } else {
       await page.route('**/api/v1/auth/session', (route) => route.fulfill({ status: 401, body: '' }));
     }
 
-    for (const width of [360, 390]) {
+    for (const width of [320, 360, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(screen.path);
       await expect(page.getByRole('heading', { name: screen.heading }).first()).toBeVisible();
@@ -122,7 +128,7 @@ test('@mobile fixed tab bar stays at the viewport bottom on a long matches list'
     matched_at: new Date(Date.now() - index * 3600000).toISOString(),
     has_instagram: index % 2 === 0,
     revealed: index % 2 === 0,
-    photo_urls: index === 0 ? ['data:image/png;base64,broken'] : []
+    ...matchFields
   }));
 
   await page.route('**/api/v1/auth/session', (route) => route.fulfill({ status: 204, body: '' }));
@@ -130,7 +136,7 @@ test('@mobile fixed tab bar stays at the viewport bottom on a long matches list'
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/matches');
   await expect(page.getByRole('heading', { name: 'Matches', level: 1 })).toBeVisible();
-  await expect(page.locator('.matches-table tbody tr').first().locator('span.avatar')).toBeVisible();
+  await expect(page.locator('.matches-table tbody tr').first().locator('.avatar')).toBeVisible();
 
   const tabBar = page.getByRole('navigation', { name: 'Primary mobile' });
   await expect(tabBar).toBeVisible();
@@ -300,8 +306,8 @@ test('@mobile collapsible feature cards toggle open and closed', async ({ page }
   // proves Disclosure has synced its open state and will not undo the click.
   await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'light');
 
-  const feature = page.locator('details').filter({ hasText: 'Photos checked first' }).first();
-  const body = page.getByText('Moderation runs before visibility.');
+  const feature = page.locator('details').filter({ hasText: 'Preset identity, real play' }).first();
+  const body = page.getByText(/Choose an illustrated portrait and racquets/);
   await expect(feature).toHaveJSProperty('open', false);
   await expect(body).toBeHidden();
 
