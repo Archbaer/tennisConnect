@@ -7,6 +7,7 @@ import Icon from '#lib/Icon.svelte';
   import { noteMatchCreated } from '#lib/matchState';
   import { online } from '#lib/offline';
   import { loadRadius, saveRadius } from '#lib/preferences';
+  import { refreshPendingLikes } from '#lib/likesState';
   import ReactionScene from '#lib/reaction/ReactionScene.svelte';
   import { reactionPresentation } from '#lib/reactionOutcome';
   import SafetyDialog from '#lib/SafetyDialog.svelte';
@@ -62,6 +63,7 @@ import Icon from '#lib/Icon.svelte';
         body: JSON.stringify({ target_id: targetID, action, source: 'discover' })
       });
       advance(targetID);
+      await refreshPendingLikes();
       const presentation = reactionPresentation(result.outcome, 'discover');
       if (presentation) {
         if (result.outcome === 'matched') noteMatchCreated();
@@ -73,6 +75,10 @@ import Icon from '#lib/Icon.svelte';
         showToast(action === 'like' ? 'Match request sent.' : 'Pass saved.');
       }
     } catch (problem) {
+      if (problem instanceof ApiError && (problem.status === 404 || problem.status === 409 || problem.status === 410)) {
+        await load(true);
+        await refreshPendingLikes();
+      }
       error = problem instanceof Error ? problem.message : 'That reaction did not save.';
     } finally {
       acting = null;
@@ -151,7 +157,7 @@ import Icon from '#lib/Icon.svelte';
     </div>
   {:else if loading && !cards.length}
     <LoadingSkeleton variant="discover" />
-  {:else if error}
+  {:else if error && !cards.length}
     <div class="alert alert-danger stack" role="alert">
       <p class="mb-0">{error}</p>
       <button class="btn btn-outline-danger align-self-start" onclick={() => load(true)}>Try again</button>
