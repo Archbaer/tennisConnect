@@ -26,7 +26,7 @@ All jobs are required status checks on `main` (see ruleset below). Every job has
 | `build` | Platform-specific breakage. Cross-compiles `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`. A matrix is deliberately avoided so there is one stable check name and one module cache. |
 | `Deploy` (separate workflow) | On CI success on `main` (or manual dispatch): SSH to the host and run `scripts/deploy.sh` (backup, pull, tracked migrations, smoke, rollback). Not a PR check. |
 | `image-arm64` | Builds the linux/arm64 container image on an ARM runner; on `main` pushes it also publishes GHCR tags `latest` + `sha-<short>`. |
-| `test-nodb` | Accidental hard dependency on a live database. Runs the suite with `TEST_DATABASE_URL` unset — DB tests must skip, not fail. |
+| `test-nodb` | Historical check name retained for branch protection. It now runs the complete Go suite against PostgreSQL; missing test DB fails instead of skipping. |
 | `web` | Production dependency audit, frontend type/Svelte checks, Vitest, static build, and Playwright desktop plus mobile-Chromium tests against the real Go API and PostgreSQL (offline, permission-denied, authorization, CSP, axe). |
 | `migrations` | Broken or non-repeatable SQL. Applies every `migrations/*.sql` in filename order to a freshly dropped schema, twice, and asserts the expected tables plus PostgreSQL exist. |
 | `security` | Reachable vulnerabilities in the module graph and standard library (`govulncheck`) and committed secrets (`gitleaks`). |

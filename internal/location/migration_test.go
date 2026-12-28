@@ -50,9 +50,7 @@ func applyMigrationFile(t *testing.T, ctx context.Context, conn *sql.Conn, name 
 }
 
 func TestMigration000005(t *testing.T) {
-	if testutil.DB == nil {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
+	testutil.RequireDB(t)
 	ctx := context.Background()
 	conn, err := testutil.DB.Conn(ctx)
 	if err != nil {

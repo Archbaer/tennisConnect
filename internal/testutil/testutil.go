@@ -25,6 +25,16 @@ func validTestDatabaseURL(raw string) bool {
 	return err == nil && parsed.Database == "tennisconnect_test"
 }
 
+func testDatabaseURL(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("TEST_DATABASE_URL is required for tests")
+	}
+	if !validTestDatabaseURL(raw) {
+		return "", fmt.Errorf("TEST_DATABASE_URL must use the tennisconnect_test database")
+	}
+	return raw, nil
+}
+
 // MigrationsDir returns the repository migrations directory from this source
 // file's location so tests do not depend on the working directory.
 func MigrationsDir() string {
@@ -38,16 +48,11 @@ func MigrationsDir() string {
 // RunTestMain prepares a clean schema once per package and holds a PostgreSQL
 // advisory lock for the whole run so parallel packages serialise on it.
 func RunTestMain(m *testing.M) {
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		os.Exit(m.Run())
-	}
-	if !validTestDatabaseURL(databaseURL) {
-		fmt.Fprintln(os.Stderr, "TEST_DATABASE_URL must use the tennisconnect_test database")
+	databaseURL, err := testDatabaseURL(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-
-	var err error
 	DB, err = sql.Open("pgx", databaseURL)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "open test database: %v\n", err)
@@ -113,9 +118,15 @@ func InsertUser(t *testing.T, email string) string {
 	return userID
 }
 
-func requireDB(t *testing.T) {
+// RequireDB fails tests that require PostgreSQL rather than skipping them.
+func RequireDB(t *testing.T) {
 	t.Helper()
 	if DB == nil {
-		t.Skip("TEST_DATABASE_URL not set")
+		t.Fatal("TEST_DATABASE_URL not set")
 	}
+}
+
+func requireDB(t *testing.T) {
+	t.Helper()
+	RequireDB(t)
 }

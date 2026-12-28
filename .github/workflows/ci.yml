@@ -176,10 +176,25 @@ jobs:
     name: test-nodb
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # No database service: proves the suite still passes when TEST_DATABASE_URL
-    # is unset, so no package can acquire a hard dependency on a live database.
+    # Historical required-check name retained for branch-protection stability.
+    # Tests now fail fast when PostgreSQL is missing, so this job executes the
+    # complete suite with a real test database and never skips DB tests.
     env:
-      TEST_DATABASE_URL: ""
+      TEST_DATABASE_URL: postgres://tennisconnect:local-development-only@localhost:5432/tennisconnect_test?sslmode=disable
+    services:
+      database:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: tennisconnect_test
+          POSTGRES_USER: tennisconnect
+          POSTGRES_PASSWORD: local-development-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tennisconnect -d tennisconnect_test"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,7 +205,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Test without a database
+      - name: Run complete suite without skipped tests
         run: go test ./...
 
   migrations:

@@ -164,11 +164,11 @@ A ban is durable: the account disappears from discovery and matches, existing se
 
 ### Performance and load gate
 
-The committed load test is environment-gated:
+The committed load check is an explicit Go benchmark, not a skipped test:
 
 ```sh
 DISCOVERY_LOAD=1 DISCOVERY_LOAD_SECONDS=60 TEST_DATABASE_URL='postgres://tennisconnect:local-development-only@localhost:5432/tennisconnect_test?sslmode=disable' \
-  go test ./internal/discovery -run TestDiscoveryLoadGate -v
+  go test ./internal/discovery -run '^$' -bench '^BenchmarkDiscoveryLoadGate$' -benchtime=1x -v
 ```
 
 It seeds 100,000 representative profiles (2% in a London cluster), prints `EXPLAIN (ANALYZE, BUFFERS)`, soaks at 50 RPS for the configured window. Recorded evidence on the local container: 3,000 requests, p95 ≈ 17.5 ms, 0 errors.
