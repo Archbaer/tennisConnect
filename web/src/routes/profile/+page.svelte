@@ -114,7 +114,7 @@
     <div class="profile-columns">
       <div class="profile-main stack">
         <article class="media-card">
-          <div class="media-frame profile-photo">
+          <div class="media-frame profile-portrait">
             <div class="media-fallback" aria-hidden="true">{initials(profile.display_name)}</div>
             {#if profile.avatar_url}
               <img src={profile.avatar_url} alt={`${profile.display_name}'s portrait`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
@@ -177,7 +177,7 @@
     </div>
 
     <AreaSheet bind:this={areaSheet} onSaved={(label) => (area = label)} />
-    <PreviewDialog bind:this={preview} profile={profile} photoUrl={profile.avatar_url ?? ''} {area} />
+    <PreviewDialog bind:this={preview} profile={profile} avatarUrl={profile.avatar_url ?? ''} {area} />
   {/if}
 </section>
 

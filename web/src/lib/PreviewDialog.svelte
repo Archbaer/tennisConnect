@@ -4,7 +4,7 @@ import Icon from '#lib/Icon.svelte';
   import { weekdayLabel, type Profile } from '#lib/api';
 
   export let profile: Profile;
-  export let photoUrl = '';
+  export let avatarUrl = '';
   export let area = '';
 
   let dialog: HTMLDialogElement;
@@ -48,10 +48,10 @@ import Icon from '#lib/Icon.svelte';
   </div>
 
   <article class="preview-card">
-    <div class="preview-photo">
+    <div class="preview-portrait">
       <div class="preview-fallback" aria-hidden="true">{initials}</div>
-      {#if photoUrl}
-        <img src={photoUrl} alt={`${profile.display_name}'s portrait`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
+      {#if avatarUrl}
+        <img src={avatarUrl} alt={`${profile.display_name}'s portrait`} onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)} />
       {/if}
       {#if area}<span class="chip preview-chip">{area}</span>{/if}
     </div>
@@ -119,7 +119,7 @@ import Icon from '#lib/Icon.svelte';
     box-shadow: var(--card-highlight), var(--tc-shadow-1);
   }
 
-  .preview-photo {
+  .preview-portrait {
     position: relative;
     width: 100%;
     aspect-ratio: 4 / 3;
@@ -127,7 +127,7 @@ import Icon from '#lib/Icon.svelte';
     background: var(--media-bg);
   }
 
-  .preview-photo img {
+  .preview-portrait img {
     position: absolute;
     inset: 0;
     width: 100%;

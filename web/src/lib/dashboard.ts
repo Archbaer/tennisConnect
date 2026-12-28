@@ -11,7 +11,7 @@ export type DashboardMatch = {
   result: MatchResult;
   playedAt: string;
   hours: number;
-  photoUrl?: string;
+  avatarUrl?: string;
 };
 
 export type KpiDirection = 'up' | 'down' | 'flat';
@@ -103,7 +103,7 @@ export function buildDashboardMatches(matches: Match[]): DashboardMatch[] {
         result,
         playedAt: match.matched_at,
         hours: deriveHours(match.match_id),
-        photoUrl: match.avatar_url ?? match.photo_urls?.[0]
+        avatarUrl: match.avatar_url
       };
     })
     .sort((first, second) => new Date(second.playedAt).getTime() - new Date(first.playedAt).getTime());

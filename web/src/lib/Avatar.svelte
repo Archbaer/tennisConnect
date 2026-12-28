@@ -48,7 +48,7 @@
     height={dimensions[size]}
     loading="lazy"
     decoding="async"
-    alt={decorative ? '' : `${name}'s photo`}
+    alt={decorative ? '' : `${name}'s portrait`}
     aria-hidden={decorative ? 'true' : undefined}
     onerror={() => (failed = true)}
   />

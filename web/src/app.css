@@ -1144,7 +1144,7 @@ progress.progress-track::-moz-progress-bar {
   z-index: 1;
 }
 
-.photo {
+.portrait {
   width: 100%;
   aspect-ratio: 4 / 5;
   object-fit: cover;
@@ -1152,13 +1152,13 @@ progress.progress-track::-moz-progress-bar {
   background: var(--media-bg);
 }
 
-.photo-grid {
+.portrait-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
-.photo-grid .photo {
+.portrait-grid .portrait {
   aspect-ratio: 1;
 }
 

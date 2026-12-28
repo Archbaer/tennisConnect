@@ -115,9 +115,9 @@ import Icon from '#lib/Icon.svelte';
     <article class="media-card" aria-labelledby="detail-name">
       <div class="media-frame">
         <div class="media-fallback" aria-hidden="true"><span>{initials(detail.player.display_name)}</span></div>
-        {#if detail.player.avatar_url || detail.player.photo_urls?.length}
+        {#if detail.player.avatar_url}
           <img
-            src={detail.player.avatar_url || detail.player.photo_urls?.[0]}
+            src={detail.player.avatar_url}
             alt={`${detail.player.display_name}'s portrait`}
             decoding="async"
             width={1600}
