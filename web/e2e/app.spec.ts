@@ -51,7 +51,7 @@ test('discover shows a card and creates a mutual match', async ({ page }) => {
   );
   await page.goto('/discover');
   await expect(page.getByRole('heading', { name: 'Priya, 32' })).toBeVisible();
-  await page.getByRole('button', { name: "I'd play" }).click();
+  await page.getByRole('button', { name: 'Like' }).click();
   await expect(page).toHaveURL(/\/matches\/22222222-2222-4222-8222-222222222222\/new$/);
   await expect(page.getByRole('heading', { name: /you're both in/i })).toBeFocused();
   await expect(page.getByRole('status').filter({ hasText: "It's a match. You and Priya both said yes." })).toBeVisible();
@@ -86,7 +86,7 @@ test('discover opens the full player detail', async ({ page }) => {
     })
   );
   await page.goto('/discover');
-  await page.getByRole('link', { name: 'View full profile' }).click();
+  await page.getByRole('link', { name: 'View profile' }).click();
   await expect(page).toHaveURL(/\/discover\/11111111-1111-4111-8111-111111111111\?radius=10$/);
   await expect(page.getByRole('heading', { name: 'Priya, 32' })).toBeVisible();
   await expect(page.getByText('Tuesday, 18:00–21:00')).toBeVisible();
