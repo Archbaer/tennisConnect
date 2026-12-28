@@ -68,8 +68,8 @@ func (s *Service) Delete(w http.ResponseWriter, r *http.Request, userID string) 
 }
 
 // CleanupExpired hard-deletes accounts whose recovery window has passed.
-// Database cascades remove player data; the documented S3 lifecycle rule
-// removes photo objects that no longer have rows.
+// Database cascades remove player data; physical private-evidence object
+// deletion is tracked separately from this row purge.
 func (s *Service) CleanupExpired(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
 		DELETE FROM users
