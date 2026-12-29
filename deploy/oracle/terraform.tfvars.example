@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+region      = "uk-london-1"
+tenancy_ocid = "ocid1.tenancy.oc1..REPLACE_ME"
+
+# ssh_public_key_path = "~/.ssh/tennis-oracle.pub"
+# compartment_ocid    = "ocid1.compartment.oc1..REPLACE_ME"
+# ssh_cidr            = "0.0.0.0/0"
+# In OCI Cloud Shell, if the provider complains about missing config:
+# oci_config_profile = "uk-london-1"
+# On "Out of host capacity", retry with 2 or 3:
+# availability_domain_number = 2
