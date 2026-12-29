@@ -19,6 +19,8 @@ red or unmerged build.
   quiet Always Free VMs. Mitigate with an external uptime ping to
   `/healthz` (also your dead-man's switch). Fallback if reclaimed or
   unavailable: Hetzner CPX02 (1 CPU / 1 GB, ~€5.49/mo) runs the same stack.
+- Provisioning as code: `deploy/oracle/` (cloud-init + Terraform), runbook in
+  `docs/oracle-setup.md`.
 
 ## Image and CD
 

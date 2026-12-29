@@ -4,6 +4,7 @@
 !docs/ci.md
 !docs/security.md
 !docs/deploy.md
+!docs/oracle-setup.md
 !docs/pentest-scope.md
 !docs/api.md
 !docs/local-development.md
@@ -26,3 +27,7 @@ web/e2e/.auth.json
 specs/
 .deploy-state
 backups/
+deploy/oracle/.terraform/
+deploy/oracle/*.tfstate
+deploy/oracle/*.tfstate.*
+deploy/oracle/terraform.tfvars
