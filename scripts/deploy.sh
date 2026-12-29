@@ -38,6 +38,15 @@ if ! printf '%s' "${TC_IMAGE}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*$'; then
   die "invalid TC_IMAGE (shell metacharacters are not allowed)"
 fi
 
+echo "==> database up"
+$COMPOSE up -d db || die "db failed to start"
+for _ in $(seq 1 30); do
+  $COMPOSE exec -T db pg_isready -U "${POSTGRES_USER:-tennisconnect}" >/dev/null 2>&1 && break
+  sleep 2
+done
+
+# Backup after the db is up so a fresh host (first deploy, no containers
+# yet) works without a manual `compose up -d db` beforehand.
 echo "==> backup"
 ./scripts/backup.sh || die "backup failed, aborting deploy"
 
@@ -45,13 +54,6 @@ echo "==> pull ${TC_IMAGE}"
 if [ "${SKIP_PULL:-}" != "1" ]; then
   $COMPOSE pull api || die "image pull failed"
 fi
-
-echo "==> database up"
-$COMPOSE up -d db || die "db failed to start"
-for _ in $(seq 1 30); do
-  $COMPOSE exec -T db pg_isready -U "${POSTGRES_USER:-tennisconnect}" >/dev/null 2>&1 && break
-  sleep 2
-done
 
 psql_db() { $COMPOSE exec -T db psql -U "${POSTGRES_USER:-tennisconnect}" -d "${POSTGRES_DB:-tennisconnect}" -v ON_ERROR_STOP=1 "$@"; }
 
